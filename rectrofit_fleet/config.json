@@ -1,0 +1,9 @@
+{
+  "port": 8090,
+  "password": "CHANGE_ME",
+  "ota_password": "CHANGE_ME",
+  "subnet": "192.168.2.0/24",
+  "poll_sec": 5,
+  "arduino_cli": "arduino-cli",
+  "fqbn": "esp32:esp32:esp32s3:USBMode=hwcdc,CDCOnBoot=cdc,FlashSize=16M,PartitionScheme=app3M_fat9M_16MB,PSRAM=opi"
+}

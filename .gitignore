@@ -1,0 +1,16 @@
+# never in git: database, signing key, Studio settings (factory key), builds, backups
+data/
+*.db
+*.db-wal
+*.db-shm
+_FW_SIGN_KEY/
+*.key
+studio.json
+build/
+dist/
+.bak*/
+*.bak
+__pycache__/
+*.bin
+*.rfsig
+*.exe

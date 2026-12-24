@@ -1,0 +1,190 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RECTROFIT Fleet</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/theme/material-darker.min.css">
+<style>
+:root{--bg:#0f172a;--card:#1e293b;--line:#334155;--txt:#e2e8f0;--mut:#94a3b8;--run:#22c55e;--idle:#eab308;--stop:#ef4444;--off:#64748b;--acc:#3b82f6}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,Segoe UI,Arial;background:var(--bg);color:var(--txt)}
+header{display:flex;align-items:center;gap:14px;padding:10px 18px;background:#111c33;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+header h1{font-size:18px;margin:0}header .sub{color:var(--mut);font-size:12px}header .sp{flex:1}
+nav button{background:none;border:0;color:var(--mut);font-weight:700;padding:8px 12px;cursor:pointer;border-radius:8px;font-size:14px}nav button.on{background:var(--acc);color:#fff}
+main{padding:16px 18px;max-width:1500px;margin:0 auto}.tab{display:none}.tab.on{display:block}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;position:relative;cursor:pointer;border-left:5px solid var(--off)}
+.card.running{border-left-color:var(--run)}.card.idle{border-left-color:var(--idle)}.card.stopped{border-left-color:var(--stop)}.card.offline{opacity:.55}
+.card h3{margin:0 0 2px;font-size:15px}.card .id{color:var(--mut);font-size:12px}.card .st{font-weight:800;font-size:18px;margin:6px 0 2px}
+.card .st.running{color:var(--run)}.card .st.idle{color:var(--idle)}.card .st.stopped{color:var(--stop)}.card .st.off{color:var(--off)}
+.card .row{display:flex;justify-content:space-between;font-size:12px;color:var(--mut);margin-top:4px}.card .row b{color:var(--txt)}
+.card .x{position:absolute;right:8px;top:6px;color:var(--mut);background:none;border:0;cursor:pointer;font-size:14px}
+.card .sel{position:absolute;right:30px;top:9px}
+.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+input,select{background:#0f172a;color:#fff;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:14px}
+button.b{background:var(--acc);color:#fff;border:0;border-radius:8px;padding:8px 14px;font-weight:700;cursor:pointer;font-size:14px}button.b.g{background:#334155}button.b.r{background:var(--stop)}button.b.ok{background:var(--run);color:#052e16}
+button.b:disabled{opacity:.5;cursor:default}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left}th{color:var(--mut);font-size:12px}
+pre.log{background:#020617;border:1px solid var(--line);border-radius:10px;padding:10px;height:260px;overflow:auto;font:12px/1.5 Consolas,monospace;color:#cbd5e1;white-space:pre-wrap}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}@media(max-width:900px){.two{grid-template-columns:1fr}}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}.panel h2{margin:0 0 10px;font-size:15px}
+.CodeMirror{height:62vh;border-radius:10px;font-size:13px}textarea.plain{width:100%;height:62vh;background:#020617;color:#e2e8f0;font:13px Consolas,monospace;border:1px solid var(--line);border-radius:10px;padding:10px}
+.small{color:var(--mut);font-size:12px}.badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:#334155}
+iframe{width:100%;height:calc(100vh - 150px);border:1px solid var(--line);border-radius:12px;background:#fff}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#1e293b;border:1px solid var(--line);padding:10px 16px;border-radius:10px;display:none;z-index:9}
+</style></head><body>
+<header><h1>RECTROFIT Fleet</h1><span class="sub">ITSYBIZZ · plant server</span><span class="sp"></span>
+<nav><button class="on" data-t="boards">Boards</button><button data-t="view">Board view</button><button data-t="fw">Firmware / OTA</button><button data-t="code">Code &amp; Build</button><button data-t="usb">USB (server)</button><button data-t="sys">System</button></nav>
+<a href="/logout" class="small" style="margin-left:10px;color:var(--mut)">logout</a></header>
+<main>
+
+<!-- ============ BOARDS ============ -->
+<section class="tab on" id="t-boards">
+ <div class="bar">
+  <input id="subnet" value="{{cfg.subnet}}" style="width:170px"><button class="b" onclick="scan()" id="scanBtn">🔍 Scan LAN</button>
+  <span class="small">ya</span><input id="addIp" placeholder="IP manually" style="width:150px"><button class="b g" onclick="addIp()">+ Add</button>
+  <span class="sp" style="flex:1"></span>
+  <span class="small" id="summary"></span>
+ </div>
+ <div class="grid" id="grid"></div>
+</section>
+
+<!-- ============ BOARD VIEW (proxy) ============ -->
+<section class="tab" id="t-view">
+ <div class="bar"><select id="viewSel" onchange="openView()"></select><button class="b g" onclick="openView()">⟳ Reload</button><a id="viewNew" class="small" target="_blank" href="#">naye tab me kholo</a>
+ <span class="small">— ye board ka apna dashboard hai (Settings, reasons, invert, static IP, OTA sab yahin se)</span></div>
+ <iframe id="viewFrame" src="about:blank"></iframe>
+</section>
+
+<!-- ============ FIRMWARE / OTA ============ -->
+<section class="tab" id="t-fw">
+ <div class="two">
+  <div class="panel"><h2>Firmware library</h2>
+   <div class="bar"><input type="file" id="fwFile" accept=".bin"><button class="b g" onclick="fwUpload()">Upload .bin</button></div>
+   <table><thead><tr><th></th><th>File</th><th>Size</th><th>Date</th><th></th></tr></thead><tbody id="fwRows"></tbody></table>
+   <p class="small">OTA ke liye <b>*.ino.bin</b> (app). merged.bin sirf USB flash ke liye (RECTROFIT Studio).</p>
+  </div>
+  <div class="panel"><h2>Deploy (OTA)</h2>
+   <p class="small">1) list me firmware chuno &nbsp; 2) boards tick karo &nbsp; 3) Deploy. Board 15 s me restart — machine ka data safe rehta hai (prefs/LittleFS).</p>
+   <div id="deployBoards" style="max-height:220px;overflow:auto;margin-bottom:8px"></div>
+   <div class="bar"><button class="b g" onclick="selAll(true)">Sab tick</button><button class="b g" onclick="selAll(false)">Clear</button><span class="sp" style="flex:1"></span>
+   <button class="b ok" id="deployBtn" onclick="deploy()">⬆ Deploy selected</button></div>
+   <div class="small" id="deployWhat">firmware: —</div>
+   <pre class="log" id="deployLog"></pre>
+  </div>
+ </div>
+</section>
+
+<!-- ============ CODE & BUILD ============ -->
+<section class="tab" id="t-code">
+ <div class="bar">
+  <select id="skSel" onchange="loadSketch()"></select>
+  <input type="file" id="skFile" accept=".ino"><button class="b g" onclick="skUpload()">Upload .ino</button>
+  <button class="b" onclick="saveSketch()" id="saveBtn">💾 Save</button>
+  <button class="b ok" onclick="compile()" id="compBtn">⚙ Compile → .bin</button>
+  <button class="b r" onclick="skDelete()">Delete</button>
+  <span class="small" id="skInfo"></span>
+ </div>
+ <div class="bar"><span class="small">FQBN (Arduino IDE Tools jaisa):</span><input id="fqbn" value="{{cfg.fqbn}}" style="flex:1;min-width:300px;font-family:monospace;font-size:12px"></div>
+ <div class="two" style="grid-template-columns:2fr 1fr">
+  <div><textarea id="code" class="plain"></textarea></div>
+  <div><div class="small" style="margin-bottom:6px">Build log</div><pre class="log" id="buildLog" style="height:62vh"></pre></div>
+ </div>
+ <p class="small">Tip: <b>Ctrl+F</b> find, <b>Ctrl+S</b> save. Profile badalna ho to <code>#define MACHINE_PROFILE</code> line edit karo. Har save ka backup <code>data/sketches/&lt;name&gt;/.bak/</code> me.</p>
+</section>
+
+<!-- ============ USB (server) ============ -->
+<section class="tab" id="t-usb">
+ <div class="bar"><span class="small">Board <b>Ubuntu PC</b> ke USB me lagao →</span><select id="usbPort" style="min-width:260px"></select><button class="b g" onclick="usbPorts()">⟳</button>
+  <select id="usbChip"><option value="esp32s3">ESP32-S3 (Waveshare)</option><option value="esp32">ESP32</option><option value="esp32s2">ESP32-S2</option><option value="esp32c3">ESP32-C3</option><option value="esp32c6">ESP32-C6</option></select>
+  <span class="small" id="usbInfo"></span></div>
+ <div class="two">
+  <div class="panel"><h2>USB Flash</h2>
+   <div class="bar"><select id="usbFw" style="flex:1;min-width:200px"></select><button class="b g" onclick="usbFwList()">⟳</button></div>
+   <div class="bar"><label class="small"><input type="checkbox" id="usbErase"> Erase (poori flash — IP/WiFi/count mitega)</label><select id="usbBaud"><option>460800</option><option>921600</option><option>115200</option></select>
+    <button class="b ok" id="usbFlashBtn" onclick="usbFlash()">⚡ FLASH</button></div>
+   <p class="small">.ino.bin + bootloader + partitions (settings safe). Fail → BOOT dabake rakho, FLASH, chhodo.</p>
+   <pre class="log" id="usbFlashLog" style="height:300px"></pre>
+  </div>
+  <div class="panel"><h2>Serial Monitor</h2>
+   <div class="bar"><button class="b ok" id="usbSerBtn" onclick="usbSerToggle()">▶ Connect</button><select id="usbSbaud"><option>115200</option><option>9600</option><option>230400</option></select>
+    <label class="small"><input type="checkbox" id="usbOnly"> sirf [DI]/[SEQ]/[ESTOP]/STATE</label><span class="sp" style="flex:1"></span><button class="b g" onclick="$('usbSerLog').textContent=''">Clear</button></div>
+   <pre class="log" id="usbSerLog" style="height:300px"></pre>
+   <div class="bar" style="margin-top:6px"><input id="usbSend" style="flex:1" placeholder="board ko bhejo (PING, JSON, ETHCFG ip gw, REBOOT …)" onkeydown="if(event.key==='Enter')usbSend()"><button class="b" onclick="usbSend()">Send</button></div>
+  </div>
+ </div>
+</section>
+
+<!-- ============ SYSTEM ============ -->
+<section class="tab" id="t-sys"><div class="panel"><h2>System</h2><pre class="log" id="sysInfo" style="height:200px"></pre>
+<p class="small">{{cfg.fqbn_note}}</p>
+<p class="small">Bahar se access: Ubuntu PC par <b>Tailscale</b> install (README) → phone/laptop par Tailscale → <code>http://&lt;tailscale-ip&gt;:8090</code>. Koi port-forward nahi, encrypted.</p></div></section>
+</main>
+<div class="toast" id="toast"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/clike/clike.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/search/searchcursor.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/search/search.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/dialog/dialog.min.js"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/dialog/dialog.min.css">
+<script>
+var $=function(i){return document.getElementById(i)};var boards=[],fwSel='',cm=null,curSk='',curFile='';
+function toast(m){var t=$('toast');t.textContent=m;t.style.display='block';clearTimeout(t._h);t._h=setTimeout(function(){t.style.display='none'},2500)}
+function post(u,obj){var fd=new FormData();for(var k in obj)fd.append(k,obj[k]);return fetch(u,{method:'POST',body:fd}).then(function(r){return r.json()})}
+document.querySelectorAll('nav button').forEach(function(b){b.onclick=function(){document.querySelectorAll('nav button').forEach(function(x){x.classList.remove('on')});b.classList.add('on');
+ document.querySelectorAll('.tab').forEach(function(x){x.classList.remove('on')});$('t-'+b.dataset.t).classList.add('on');
+ if(b.dataset.t==='view'){if($('viewFrame').src==='about:blank'||!$('viewFrame').src)openView()}if(b.dataset.t==='fw'){loadFw()}if(b.dataset.t==='code'){initCm();loadSketches()}if(b.dataset.t==='usb'){usbPorts();usbFwList()}if(b.dataset.t==='sys'){fetch('/api/sysinfo').then(r=>r.json()).then(function(j){$('sysInfo').textContent='arduino-cli: '+j.cli+'\n\n'+j.cores+'\n\nfqbn: '+j.fqbn+'\nboards: '+j.boards+'\nserver time: '+j.time})}}});
+
+// ---- boards ----
+function fmtUp(s){if(s==null)return'—';s=+s;var d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return(d?d+'d ':'')+h+'h '+m+'m'}
+function refresh(){fetch('/api/boards').then(r=>r.json()).then(function(list){boards=list;var g=$('grid'),h='',on=0,run=0;
+ list.forEach(function(b){var st=(b.state||'').toLowerCase();if(b.online)on++;if(st==='running')run++;var cls=b.online?st:'offline';
+  h+='<div class="card '+cls+'" onclick="viewBoard(\''+b.ip+'\')"><button class="x" onclick="event.stopPropagation();rmBoard(\''+b.ip+'\')" title="remove">✕</button>'
+  +'<h3>'+(b.name||b.ip)+'</h3><div class="id">'+(b.id||'')+' · '+(b.site||'')+' · '+b.ip+'</div>'
+  +'<div class="st '+(b.online?st:'off')+'">'+(b.online?((b.estop?'E-STOP':(b.state||'?').toUpperCase())):'OFFLINE')+'</div>'
+  +'<div class="row"><span>Count <b>'+(b.count!==''?b.count:'—')+'</b></span><span>Uptime <b>'+fmtUp(b.uptime)+'</b></span></div>'
+  +'<div class="row"><span>'+(b.online?(b.powerOk===false?'<b style="color:var(--stop)">POWER CUT</b>':'power ok'):'<b>'+(b.err||'')+'</b>')+'</span><span>'+(b.reason?'<b style="color:var(--idle)">reason pending</b>':'')+(b.press!=null?'<b>'+(+b.press).toFixed(1)+' bar</b>':'')+'</span></div></div>'});
+ g.innerHTML=h||'<p class="small">Koi board nahi — Scan LAN dabao ya IP add karo.</p>';$('summary').textContent=list.length+' boards · '+on+' online · '+run+' running';
+ var vs=$('viewSel');if(vs.options.length!==list.length){vs.innerHTML=list.map(function(b){return'<option value="'+b.ip+'">'+(b.name||b.ip)+' ('+b.ip+')</option>'}).join('')}
+ renderDeployBoards()})}
+function scan(){$('scanBtn').disabled=true;toast('Scanning…');post('/api/scan',{subnet:$('subnet').value}).then(function(j){$('scanBtn').disabled=false;toast((j.found||[]).length+' board(s) mile');refresh()})}
+function addIp(){post('/api/boards/add',{ip:$('addIp').value}).then(function(j){if(j.error)toast(j.error);else{$('addIp').value='';refresh()}})}
+function rmBoard(ip){if(confirm(ip+' list se hatao?'))post('/api/boards/remove',{ip:ip}).then(refresh)}
+function viewBoard(ip){$('viewSel').value=ip;document.querySelector('nav button[data-t=view]').click();openView()}
+function openView(){var ip=$('viewSel').value;if(!ip)return;$('viewFrame').src='/b/'+ip+'/';$('viewNew').href='/b/'+ip+'/'}
+setInterval(refresh,5000);refresh();
+
+// ---- firmware ----
+function loadFw(){fetch('/api/fw').then(r=>r.json()).then(function(l){$('fwRows').innerHTML=l.map(function(f){return'<tr><td><input type="radio" name="fw" '+(fwSel===f.name?'checked':'')+' onclick="fwSel=\''+f.name+'\';$(\'deployWhat\').textContent=\'firmware: '+f.name+'\'"></td><td>'+f.name+(f.name.indexOf('merged')>0?' <span class="badge">USB only</span>':'')+'</td><td>'+Math.round(f.size/1024)+' KB</td><td>'+f.mtime+'</td><td><a class="small" href="/api/fw/download/'+f.name+'">⬇</a> <a class="small" href="#" onclick="post(\'/api/fw/delete\',{name:\''+f.name+'\'}).then(loadFw);return false">✕</a></td></tr>'}).join('')||'<tr><td colspan=5 class="small">khaali — Upload .bin ya Code tab me Compile</td></tr>'})}
+function fwUpload(){var f=$('fwFile').files[0];if(!f)return toast('.bin chuno');var fd=new FormData();fd.append('file',f);fetch('/api/fw/upload',{method:'POST',body:fd}).then(r=>r.json()).then(function(j){toast(j.error||'Uploaded');loadFw()})}
+function renderDeployBoards(){var d=$('deployBoards');var cur={};d.querySelectorAll('input').forEach(function(c){cur[c.value]=c.checked});
+ d.innerHTML=boards.map(function(b){return'<label style="display:block;padding:4px 0"><input type="checkbox" value="'+b.ip+'" '+(cur[b.ip]?'checked':'')+(b.online?'':' disabled')+'> '+(b.name||b.ip)+' <span class="small">'+b.ip+' · '+(b.online?(b.state||''):'offline')+'</span></label>'}).join('')}
+function selAll(v){$('deployBoards').querySelectorAll('input:not(:disabled)').forEach(function(c){c.checked=v})}
+function deploy(){var ips=[].map.call($('deployBoards').querySelectorAll('input:checked'),function(c){return c.value});if(!fwSel)return toast('Firmware chuno');if(!ips.length)return toast('Board tick karo');
+ if(!confirm(fwSel+' -> '+ips.length+' board(s) par OTA?'))return;$('deployBtn').disabled=true;$('deployLog').textContent='';
+ post('/api/deploy',{name:fwSel,ips:ips.join(',')}).then(function(j){if(j.error){toast(j.error);$('deployBtn').disabled=false;return}pollJob(j.job,$('deployLog'),function(){$('deployBtn').disabled=false})})}
+function pollJob(id,el,done){var t=setInterval(function(){fetch('/api/job/'+id).then(r=>r.json()).then(function(j){el.textContent=j.log.join('\n');el.scrollTop=el.scrollHeight;if(j.done){clearInterval(t);done&&done(j)}})},1000)}
+
+// ---- usb (server) ----
+var usbSeq=0,usbSerOn=false,usbTimer=null;
+function usbPorts(){fetch('/api/usb/ports').then(r=>r.json()).then(function(j){$('usbPort').innerHTML=j.ports.map(function(p){return'<option value="'+p.dev+'">'+p.dev+' — '+p.desc+'</option>'}).join('')||'<option value="">(koi port nahi — board USB me lagao)</option>';
+ $('usbInfo').textContent=(j.esptool||'')+(j.pyserial?'':' · pyserial nahi');if(j.serial_open){usbSerOn=true;$('usbSerBtn').textContent='■ Disconnect';usbPoll()}})}
+function usbFwList(){fetch('/api/fw').then(r=>r.json()).then(function(l){$('usbFw').innerHTML=l.map(function(f){return'<option value="'+f.name+'">'+f.name+'</option>'}).join('')||'<option value="">(firmware library khaali)</option>'})}
+function usbFlash(){var n=$('usbFw').value,p=$('usbPort').value;if(!n||!p)return toast('Firmware aur port chuno');if($('usbErase').checked&&!confirm('Poori flash erase — IP/WiFi/count mitega. Pakka?'))return;
+ if(usbSerOn)usbSerToggle();$('usbFlashBtn').disabled=true;$('usbFlashLog').textContent='';
+ post('/api/usb/flash',{name:n,port:p,chip:$('usbChip').value,erase:$('usbErase').checked?'1':'0',baud:$('usbBaud').value}).then(function(j){if(j.error){toast(j.error);$('usbFlashBtn').disabled=false;return}pollJob(j.job,$('usbFlashLog'),function(r){$('usbFlashBtn').disabled=false;toast(r.ok?'Flash OK':'Flash failed')})})}
+function usbSerToggle(){if(usbSerOn){post('/api/usb/serial/close',{}).then(function(){usbSerOn=false;$('usbSerBtn').textContent='▶ Connect';clearTimeout(usbTimer)});return}
+ post('/api/usb/serial/open',{port:$('usbPort').value,baud:$('usbSbaud').value}).then(function(j){if(j.error)return toast(j.error);usbSerOn=true;$('usbSerBtn').textContent='■ Disconnect';usbSeq=0;usbPoll()})}
+function usbPoll(){if(!usbSerOn)return;fetch('/api/usb/serial/read?since='+usbSeq).then(r=>r.json()).then(function(j){var el=$('usbSerLog'),only=$('usbOnly').checked;j.lines.forEach(function(x){usbSeq=x[0];var t=x[1];if(only&&!/\[DI\]|\[SEQ\]|\[ESTOP\]|STATE:|\[BLINK\]/.test(t))return;el.textContent+=t+'\n'});
+ if(el.textContent.length>300000)el.textContent=el.textContent.slice(-200000);el.scrollTop=el.scrollHeight;if(!j.running){usbSerOn=false;$('usbSerBtn').textContent='▶ Connect';return}usbTimer=setTimeout(usbPoll,500)}).catch(function(){usbTimer=setTimeout(usbPoll,2000)})}
+function usbSend(){post('/api/usb/serial/send',{text:$('usbSend').value}).then(function(j){if(j.error)toast(j.error);else $('usbSend').value=''})}
+// ---- code ----
+function initCm(){if(cm||!window.CodeMirror)return;cm=CodeMirror.fromTextArea($('code'),{mode:'text/x-c++src',theme:'material-darker',lineNumbers:true,lineWrapping:false,indentUnit:2,extraKeys:{'Ctrl-S':function(){saveSketch()}}})}
+function getCode(){return cm?cm.getValue():$('code').value}function setCode(v){if(cm)cm.setValue(v);else $('code').value=v}
+function loadSketches(){fetch('/api/sketches').then(r=>r.json()).then(function(l){var s=$('skSel');s.innerHTML='<option value="">— sketch chuno —</option>'+l.map(function(k){return k.files.map(function(f){return'<option value="'+k.name+'/'+f+'" '+(curSk===k.name&&curFile===f?'selected':'')+'>'+k.name+' / '+f+'</option>'}).join('')}).join('')})}
+function loadSketch(){var v=$('skSel').value;if(!v){curSk='';return}var p=v.split('/');curSk=p[0];curFile=p[1];fetch('/api/sketch/'+curSk+'/'+curFile).then(r=>r.text()).then(function(t){setCode(t);$('skInfo').textContent=curSk+'/'+curFile+' — '+t.split('\n').length+' lines'})}
+function saveSketch(){if(!curSk)return toast('Sketch chuno');fetch('/api/sketch/'+curSk+'/'+curFile,{method:'POST',body:getCode()}).then(r=>r.json()).then(function(j){toast(j.ok?'Saved ('+j.size+' bytes)':'Save fail')})}
+function skUpload(){var f=$('skFile').files[0];if(!f)return toast('.ino chuno');var fd=new FormData();fd.append('file',f);fetch('/api/sketch/upload',{method:'POST',body:fd}).then(r=>r.json()).then(function(j){toast(j.error||'Uploaded: '+j.name);loadSketches()})}
+function skDelete(){if(!curSk||!confirm('Sketch '+curSk+' delete?'))return;post('/api/sketch/'+curSk+'/delete',{}).then(function(){curSk='';setCode('');loadSketches()})}
+function compile(){if(!curSk)return toast('Sketch chuno');$('compBtn').disabled=true;$('buildLog').textContent='Saving + compiling… (pehli baar 2–4 min)';
+ fetch('/api/sketch/'+curSk+'/'+curFile,{method:'POST',body:getCode()}).then(function(){return post('/api/compile',{name:curSk,fqbn:$('fqbn').value})}).then(function(j){if(j.error){toast(j.error);$('compBtn').disabled=false;return}
+ pollJob(j.job,$('buildLog'),function(r){$('compBtn').disabled=false;toast(r.ok?'Build OK — Firmware tab me .bin aa gaya':'Build failed')})})}
+</script></body></html>

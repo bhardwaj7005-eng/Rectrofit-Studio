@@ -1,0 +1,27 @@
+# Render Blueprint — RECTROFIT Cloud portal (RECTROFIT_Cloud/server.py, Python stdlib only, no pip packages).
+# Database + firmware files live on the persistent disk (/var/data) — without a disk every restart would wipe boards / users.
+services:
+  - type: web
+    name: rectrofit-cloud
+    runtime: python
+    plan: starter
+    region: singapore
+    rootDir: RECTROFIT_Cloud
+    buildCommand: python --version
+    startCommand: python server.py
+    healthCheckPath: /api/me
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.13.1
+      - key: RF_HOST
+        value: 0.0.0.0
+      - key: RF_PORT
+        value: "10000"
+      - key: RF_SECURE
+        value: "1"
+      - key: RF_DB
+        value: /var/data/cloud.db
+    disk:
+      name: rectrofit-data
+      mountPath: /var/data
+      sizeGB: 1

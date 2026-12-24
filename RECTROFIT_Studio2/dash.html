@@ -1,0 +1,712 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ITSYBIZZ — Production Monitor</title>
+<style>
+:root{
+  --bg:#eef2f7; --bg2:#f7f9fc; --card:#ffffff; --ink:#0f1b2d; --ink2:#51607a; --muted:#8a97ad;
+  --line:#e3e8f0; --brand:#0b5fff; --brand2:#00b4d8;
+  --run:#16a34a; --idle:#f59e0b; --stop:#dc2626;
+  --run-bg:#ecfdf3; --idle-bg:#fff7e6; --stop-bg:#fff1f2;
+  --sh1:0 1px 2px rgba(16,24,40,.06),0 1px 3px rgba(16,24,40,.08);
+  --sh2:0 12px 28px -8px rgba(16,24,40,.18),0 2px 6px rgba(16,24,40,.06);
+  --sh3:0 24px 48px -12px rgba(11,95,255,.25);
+  --mono:ui-monospace,"SF Mono",Consolas,"Cascadia Mono",monospace;
+}
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:
+  radial-gradient(1200px 600px at 10% -10%,#dbe7ff 0%,transparent 60%),
+  radial-gradient(900px 500px at 110% 10%,#d9f7ff 0%,transparent 55%),var(--bg);
+  color:var(--ink);display:flex;min-height:100vh}
+a{color:inherit;text-decoration:none}
+
+/* ===== sidebar ===== */
+.side{width:250px;background:#fff;border-right:1px solid var(--line);display:flex;flex-direction:column;padding:22px 0;position:sticky;top:0;height:100vh;z-index:50;box-shadow:var(--sh1)}
+.brand{padding:0 22px 18px;border-bottom:1px solid var(--line);margin-bottom:14px}
+.brand .logo{font-size:1.25rem;font-weight:900;letter-spacing:3px;background:linear-gradient(90deg,var(--brand),var(--brand2));-webkit-background-clip:text;background-clip:text;color:transparent}
+.brand .mach{font-size:.82rem;font-weight:800;color:var(--ink);margin-top:2px;letter-spacing:.5px}
+.brand .sub{font-size:.68rem;color:var(--muted);letter-spacing:1.2px;margin-top:3px;text-transform:uppercase}
+.nav{padding:12px 22px;display:flex;align-items:center;gap:12px;color:var(--ink2);font-weight:600;cursor:pointer;border-left:3px solid transparent;transition:.18s;font-size:.93rem}
+.nav:hover{background:var(--bg2);color:var(--ink)}
+.nav.active{color:var(--brand);border-left-color:var(--brand);background:linear-gradient(90deg,rgba(11,95,255,.08),transparent)}
+.nav i{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;background:var(--bg2);font-style:normal;font-size:.95rem;box-shadow:inset 0 1px 0 #fff,0 1px 2px rgba(0,0,0,.05)}
+.side .foot{margin-top:auto;padding:14px 22px 0;font-size:.72rem;color:var(--muted);line-height:1.6;border-top:1px solid var(--line)}
+.side .foot b{color:var(--ink2)}
+
+/* ===== main ===== */
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+.top{position:sticky;top:0;z-index:40;background:rgba(255,255,255,.78);backdrop-filter:blur(12px);border-bottom:1px solid var(--line);
+  display:flex;justify-content:space-between;align-items:center;padding:14px 28px;gap:12px;flex-wrap:wrap}
+.top h1{font-size:1.1rem;font-weight:800;letter-spacing:.2px}
+.top .right{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.chip{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border-radius:999px;background:#fff;border:1px solid var(--line);font-size:.8rem;font-weight:600;color:var(--ink2);box-shadow:var(--sh1);cursor:pointer}
+.chip.op{color:var(--brand)}
+.clock{font-family:var(--mono);font-size:.88rem;font-weight:600;color:var(--ink2)}
+.pill{display:inline-flex;align-items:center;gap:8px;padding:6px 14px;border-radius:999px;font-weight:800;font-size:.78rem;letter-spacing:1px}
+.pill .d{width:8px;height:8px;border-radius:50%;background:currentColor;box-shadow:0 0 0 4px rgba(0,0,0,.06)}
+.p-run{background:var(--run-bg);color:var(--run)} .p-idle{background:var(--idle-bg);color:var(--idle)} .p-stop{background:var(--stop-bg);color:var(--stop)} .p-off{background:#f1f5f9;color:var(--muted)}
+
+.page{display:none;padding:26px 28px 40px;animation:in .35s ease}
+.page.active{display:block}
+@keyframes in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+
+/* ===== banner ===== */
+.banner{display:none;margin:16px 28px 0;padding:14px 18px;border-radius:14px;background:var(--stop-bg);border:1px solid #fecdd3;color:#9f1239;font-size:.9rem;line-height:1.5;box-shadow:var(--sh1)}
+.banner.show{display:block}
+.banner button{margin-top:8px;background:var(--stop);color:#fff;border:0;padding:8px 14px;border-radius:8px;font-weight:700;cursor:pointer}
+
+/* ===== hero ===== */
+.hero{position:relative;border-radius:22px;padding:26px 28px;color:#fff;overflow:hidden;box-shadow:var(--sh3);margin-bottom:22px;
+  background:linear-gradient(135deg,#0b5fff 0%,#2b7cff 45%,#00b4d8 100%);transform-style:preserve-3d}
+.hero:before{content:"";position:absolute;inset:0;background:radial-gradient(600px 300px at 90% -20%,rgba(255,255,255,.35),transparent 60%);pointer-events:none}
+.hero.run{background:linear-gradient(135deg,#15803d 0%,#16a34a 45%,#4ade80 100%)}
+.hero.idle{background:linear-gradient(135deg,#b45309 0%,#f59e0b 50%,#fbbf24 100%)}
+.hero.stop{background:linear-gradient(135deg,#991b1b 0%,#dc2626 50%,#f87171 100%)}
+.hero .row{display:flex;justify-content:space-between;align-items:center;gap:20px;flex-wrap:wrap;position:relative}
+.hero .st{font-size:2.3rem;font-weight:900;letter-spacing:1px;display:flex;align-items:center;gap:14px}
+.hero .st .ring{width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 0 0 6px rgba(255,255,255,.25);animation:pulse 1.6s infinite}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(255,255,255,.45)}70%{box-shadow:0 0 0 14px rgba(255,255,255,0)}100%{box-shadow:0 0 0 0 rgba(255,255,255,0)}}
+.hero .lbl{font-size:.74rem;letter-spacing:2px;opacity:.85;text-transform:uppercase;font-weight:700}
+.hero .big{font-family:var(--mono);font-size:2rem;font-weight:800;margin-top:4px}
+.hero .meta{font-size:.82rem;opacity:.9;margin-top:6px}
+.hero .cta{background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.45);color:#fff;padding:12px 20px;border-radius:12px;font-weight:800;cursor:pointer;backdrop-filter:blur(6px);transition:.18s;font-size:.95rem}
+.hero .cta:hover{background:rgba(255,255,255,.3);transform:translateY(-2px)}
+.hero .cta.dis{opacity:.5;cursor:not-allowed}
+/* ===== pendant-style round push buttons ===== */
+.pb-wrap{display:flex;gap:22px;align-items:flex-end}
+.pb{display:flex;flex-direction:column;align-items:center;gap:8px;cursor:pointer;user-select:none}
+.pb .lbl{font-size:.68rem;letter-spacing:2px;font-weight:800;opacity:.9}
+.pb .btn3d{width:86px;height:86px;border-radius:50%;border:5px solid #d9dee5;position:relative;
+  box-shadow:0 10px 18px rgba(0,0,0,.35),inset 0 -8px 14px rgba(0,0,0,.35),inset 0 6px 10px rgba(255,255,255,.35);transition:transform .08s,box-shadow .2s}
+.pb:active .btn3d{transform:translateY(4px);box-shadow:0 4px 8px rgba(0,0,0,.35),inset 0 -3px 8px rgba(0,0,0,.4)}
+.pb.green .btn3d{background:radial-gradient(circle at 35% 30%,#4ade80,#15803d 70%)}
+.pb.red .btn3d{background:radial-gradient(circle at 35% 30%,#f87171,#991b1b 70%)}
+.pb.green.lit .btn3d{background:radial-gradient(circle at 35% 30%,#bbf7d0,#22c55e 60%,#15803d);box-shadow:0 0 0 6px rgba(74,222,128,.35),0 0 34px 10px rgba(74,222,128,.75),0 10px 18px rgba(0,0,0,.35),inset 0 -8px 14px rgba(0,0,0,.2);animation:glow 1.4s ease-in-out infinite}
+.pb.red.lit .btn3d{background:radial-gradient(circle at 35% 30%,#fecaca,#ef4444 60%,#991b1b);box-shadow:0 0 0 6px rgba(248,113,113,.35),0 0 30px 8px rgba(248,113,113,.7),0 10px 18px rgba(0,0,0,.35)}
+@keyframes glow{0%,100%{box-shadow:0 0 0 6px rgba(74,222,128,.35),0 0 34px 10px rgba(74,222,128,.75),0 10px 18px rgba(0,0,0,.35)}50%{box-shadow:0 0 0 6px rgba(74,222,128,.2),0 0 18px 4px rgba(74,222,128,.45),0 10px 18px rgba(0,0,0,.35)}}
+.pb.dis{cursor:not-allowed}.pb.dis:not(.lit){opacity:.45}.pb.dis:not(.lit) .btn3d{filter:grayscale(.5)}
+/* ===== downtime reason modal ===== */
+.modal{position:fixed;inset:0;background:rgba(15,27,45,.55);backdrop-filter:blur(4px);display:none;align-items:center;justify-content:center;z-index:200;padding:16px}
+.modal.show{display:flex}
+.mbox{background:#fff;border-radius:22px;width:min(560px,100%);box-shadow:0 30px 70px rgba(0,0,0,.35);overflow:hidden;animation:pop .22s ease-out}
+@keyframes pop{from{transform:scale(.94);opacity:0}to{transform:scale(1);opacity:1}}
+.mhead{padding:20px 24px;background:linear-gradient(135deg,#b45309,#f59e0b);color:#fff}
+.mhead h3{margin:0;font-size:1.15rem;font-weight:900;letter-spacing:.3px}
+.mhead p{margin:6px 0 0;font-size:.82rem;opacity:.95}
+.mhead .dt{font-family:var(--mono);font-size:1.6rem;font-weight:800;margin-top:8px}
+.mbody{padding:18px 24px 22px}
+.rgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-bottom:14px}
+.rbtn{padding:13px 10px;border-radius:14px;border:2px solid var(--line);background:#fff;font-weight:800;font-size:.86rem;color:var(--ink);cursor:pointer;box-shadow:var(--sh1);transition:.15s;text-align:center}
+.rbtn:hover{transform:translateY(-2px);box-shadow:var(--sh2);border-color:#fcd34d}
+.rbtn.sel{border-color:var(--idle);background:#fff7e6;box-shadow:0 0 0 4px rgba(245,158,11,.2)}
+.rlock{display:inline-flex;align-items:center;gap:8px;background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.5);padding:6px 12px;border-radius:999px;font-size:.78rem;font-weight:800;margin-top:8px;cursor:pointer}
+.rbar{display:flex;align-items:center;gap:10px;margin:8px 0;font-size:.82rem}
+.rbar .nm{width:150px;font-weight:700;color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rbar .tr{flex:1;height:12px;border-radius:999px;background:var(--bg);overflow:hidden}
+.rbar .tr i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,#f59e0b,#fbbf24)}
+.rbar .vv{width:90px;text-align:right;font-family:var(--mono);font-weight:700}
+.cnote{padding:12px 14px;border-radius:12px;font-size:.84rem;margin-bottom:14px;line-height:1.5}
+.cnote.hold{background:#fff1f2;border:1px solid #fecdd3;color:#9f1239}
+.cnote.ok{background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46}
+.pb .btn3d:after{content:"";position:absolute;left:18px;top:12px;width:30px;height:16px;border-radius:50%;background:rgba(255,255,255,.35);filter:blur(2px)}
+.pwr-sm{background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.45);color:#fff;padding:8px 14px;border-radius:10px;font-weight:800;cursor:pointer;font-size:.8rem}
+.pwr-sm.on{background:rgba(255,255,255,.35)}
+
+/* ===== KPI cards (3D) ===== */
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:18px;margin-bottom:22px}
+.kpi{position:relative;background:var(--card);border-radius:18px;padding:20px 22px;border:1px solid var(--line);box-shadow:var(--sh2);
+  transition:transform .22s,box-shadow .22s;transform-style:preserve-3d}
+.kpi:hover{transform:translateY(-4px) perspective(800px) rotateX(1.5deg);box-shadow:0 20px 40px -12px rgba(16,24,40,.25),0 2px 6px rgba(16,24,40,.06)}
+.kpi:after{content:"";position:absolute;left:18px;right:18px;top:0;height:4px;border-radius:0 0 6px 6px;background:var(--acc,var(--brand))}
+.kpi .h{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
+.kpi .t{font-size:.72rem;font-weight:800;letter-spacing:1.4px;text-transform:uppercase;color:var(--ink2)}
+.kpi .ic{width:38px;height:38px;border-radius:12px;display:grid;place-items:center;font-size:1.05rem;color:#fff;background:var(--acc,var(--brand));
+  box-shadow:0 8px 16px -6px var(--acc,var(--brand));transform:translateZ(20px)}
+.kpi .v{font-family:var(--mono);font-size:2.1rem;font-weight:800;color:var(--ink);line-height:1.1;letter-spacing:-.5px}
+.kpi .s{margin-top:10px;font-size:.8rem;color:var(--muted);display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.kpi .s b{color:var(--ink2);font-family:var(--mono);font-weight:700}
+.kpi.run{--acc:var(--run)} .kpi.idle{--acc:var(--idle)} .kpi.stop{--acc:var(--stop)} .kpi.cyan{--acc:#0891b2} .kpi.violet{--acc:#7c3aed} .kpi.pink{--acc:#db2777} .kpi.slate{--acc:#475569}
+.bar{height:8px;border-radius:999px;background:#eef2f7;overflow:hidden;margin-top:12px;box-shadow:inset 0 1px 2px rgba(0,0,0,.06)}
+.bar i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,var(--run),#4ade80);width:0;transition:width .6s}
+.bar i.idle{background:linear-gradient(90deg,var(--idle),#fcd34d)}
+.split{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+.split div{background:var(--bg2);border-radius:10px;padding:8px 10px;font-size:.72rem;color:var(--muted)}
+.split div b{display:block;font-family:var(--mono);font-size:.95rem;color:var(--ink);margin-top:2px}
+
+/* ===== panels / tables ===== */
+.panel{background:var(--card);border:1px solid var(--line);border-radius:18px;box-shadow:var(--sh2);overflow:hidden;margin-bottom:22px}
+.panel .ph{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px 20px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.panel .ph h3{font-size:.95rem;font-weight:800}
+.panel .ph p{font-size:.78rem;color:var(--muted);margin-top:2px}
+.tabs{display:flex;gap:8px;flex-wrap:wrap}
+.tab{padding:8px 14px;border-radius:10px;border:1px solid var(--line);background:#fff;font-weight:700;font-size:.8rem;color:var(--ink2);cursor:pointer;box-shadow:var(--sh1)}
+.tab.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.tab.on.g{background:var(--run);border-color:var(--run)} .tab.on.a{background:var(--idle);border-color:var(--idle)} .tab.on.r{background:var(--stop);border-color:var(--stop)}
+.tw{overflow:auto}
+table{width:100%;border-collapse:collapse;font-size:.86rem}
+th{text-align:left;padding:12px 16px;background:var(--bg2);color:var(--muted);font-size:.7rem;letter-spacing:1.2px;text-transform:uppercase;font-weight:800;border-bottom:1px solid var(--line)}
+td{padding:12px 16px;border-bottom:1px solid var(--line);font-family:var(--mono);color:var(--ink2)}
+tr:hover td{background:#fafcff}
+td.g{color:var(--run);font-weight:700} td.a{color:var(--idle);font-weight:700} td.r{color:var(--stop);font-weight:700} td.b{color:var(--brand);font-weight:800} td.k{color:var(--ink);font-weight:700}
+.empty{padding:28px;text-align:center;color:var(--muted);font-size:.86rem}
+
+/* ===== days ===== */
+.days{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;padding:18px 20px}
+.day{background:linear-gradient(180deg,#fff,#f6f9ff);border:1px solid var(--line);border-radius:14px;padding:14px;text-align:center;cursor:pointer;transition:.18s;box-shadow:var(--sh1)}
+.day:hover,.day.on{border-color:var(--brand);transform:translateY(-3px);box-shadow:var(--sh2)}
+.day .ic{font-size:1.5rem}.day b{display:block;font-family:var(--mono);margin-top:6px;font-size:.95rem}.day small{color:var(--muted);font-size:.7rem}
+
+/* ===== buttons/inputs ===== */
+.btn{border:0;padding:10px 16px;border-radius:10px;font-weight:800;font-size:.85rem;cursor:pointer;display:inline-flex;align-items:center;gap:8px;transition:.18s;box-shadow:var(--sh1)}
+.btn:hover{transform:translateY(-1px)}
+.b-pri{background:var(--brand);color:#fff} .b-ghost{background:#fff;color:var(--ink2);border:1px solid var(--line)} .b-dan{background:var(--stop);color:#fff} .b-ok{background:var(--run);color:#fff}
+.inp{padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:#fff;font-size:.9rem;color:var(--ink);box-shadow:inset 0 1px 2px rgba(0,0,0,.04);font-family:var(--mono)}
+.inp:focus{outline:2px solid rgba(11,95,255,.25);border-color:var(--brand)}
+.srow{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:16px 20px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.srow:last-child{border-bottom:0}
+.srow h4{font-size:.92rem;font-weight:800}.srow p{font-size:.8rem;color:var(--muted);margin-top:3px;line-height:1.5}
+.srow .val{font-family:var(--mono);font-weight:800;color:var(--ink)}
+.ok{color:var(--run)} .bad{color:var(--stop)} .mu{color:var(--muted)}
+
+/* ===== logs filter ===== */
+.lf{display:flex;gap:10px;padding:16px 20px;flex-wrap:wrap}
+
+/* ===== toast ===== */
+.toast{position:fixed;bottom:24px;right:24px;background:var(--ink);color:#fff;padding:12px 18px;border-radius:12px;font-weight:600;font-size:.85rem;box-shadow:var(--sh2);transform:translateY(120%);transition:.3s;z-index:100}
+.toast.show{transform:none}
+
+@media(max-width:820px){
+  .side{width:68px}.brand{padding:0 0 14px;text-align:center}.brand .mach,.brand .sub{display:none}.brand .logo{font-size:.7rem;letter-spacing:1px}
+  .nav{justify-content:center;padding:12px 0}.nav span{display:none}.side .foot{display:none}
+  .page{padding:16px}.top{padding:12px 16px}.banner{margin:12px 16px 0}.hero{padding:20px}.hero .st{font-size:1.6rem}
+}
+</style>
+</head>
+<body>
+
+<aside class="side">
+  <div class="brand">
+    <div class="logo">ITSYBIZZ</div>
+    <div class="mach" id="brandMachine">—</div>
+    <div class="sub">Production Monitor</div>
+  </div>
+  <div class="nav active" id="nav-dashboard" onclick="showPage('dashboard')"><i>&#9632;</i><span>Dashboard</span></div>
+  <div class="nav" id="nav-folders" onclick="showPage('folders')"><i>&#9776;</i><span>History</span></div>
+  <div class="nav" id="nav-logs" onclick="showPage('logs')"><i>&#8801;</i><span>Event Log</span></div>
+  <div class="nav" id="nav-settings" onclick="showPage('settings')"><i>&#9881;</i><span>Settings</span></div>
+  <div class="foot">Controller <b>ESP32-S3</b><br>Cloud: <b id="apiFoot">—</b></div>
+</aside>
+
+<main class="main">
+  <header class="top">
+    <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+      <h1 id="pageTitle">Live Dashboard</h1>
+      <span class="pill p-off" id="statePill"><span class="d"></span>—</span>
+      <span class="chip op" onclick="editOperator()">&#128100; <span id="operatorNameVal">Loading…</span> &#9998;</span>
+    </div>
+    <div class="right">
+      <span class="chip" id="apiChip" title="Cloud API">&#9729; <span id="apiStatusTop">—</span></span>
+      <span class="clock" id="clock">Syncing time…</span>
+    </div>
+  </header>
+
+  <div class="banner" id="offlineBanner">
+    <b>&#9888; No connection to the controller.</b> Target: <span id="bannerTarget" style="font-family:var(--mono)"></span><br>
+    Is the ESP32 ON? Same network? Correct IP? <br><button onclick="changeIP()">Set Controller IP</button>
+  </div>
+
+  <!-- ================= DASHBOARD ================= -->
+  <section id="page-dashboard" class="page active">
+    <div class="hero" id="hero">
+      <div class="row">
+        <div>
+          <div class="lbl">Machine status</div>
+          <div class="st"><span class="ring"></span><span id="statusText">CONNECTING…</span></div>
+          <div class="meta">Since <b id="lastActionTime" style="font-family:var(--mono)">--/--/-- --:--:--</b> &nbsp;·&nbsp; <span id="currentDurationLabel">Duration</span> <b id="currentDuration" style="font-family:var(--mono)">0h 0m 0s</b> &nbsp;·&nbsp; <span id="cloudStatus" style="display:none"></span> <span id="pcStatus" style="display:none"></span></div>
+          <div class="rlock" id="seqBadge" style="display:none;background:rgba(0,0,0,.18)"></div>
+          <div class="rlock" id="reasonBadge" style="display:none" onclick="openReason()">&#128274; <span id="reasonBadgeTxt">Reason pending</span></div>
+        </div>
+        <div>
+          <div class="lbl">Today's production</div>
+          <div class="big" id="todayCountVal">0</div>
+          <div class="meta"><span id="rateVal">0.0</span> items/min &nbsp;·&nbsp; <span id="sessVal">0</span> sessions</div>
+        </div>
+        <div id="ctaBox"><button class="cta" id="relayBtn" onclick="toggleRelay()">&#9654; START</button></div>
+        <div id="remoteBox" style="display:none;flex-direction:column;gap:10px;min-width:260px">
+          <div style="display:flex;justify-content:space-between;align-items:center"><div class="lbl">Remote control</div><button class="pwr-sm" id="btnPower" onclick="cmd(powerOn?'power_off':'power_on')">&#9889; POWER</button></div>
+          <div class="pb-wrap">
+            <div class="pb green" id="btnStart" onclick="cmd('start')"><div class="btn3d"></div><div class="lbl">ON</div></div>
+            <div class="pb red" id="btnStop" onclick="cmd('stop')"><div class="btn3d"></div><div class="lbl">OFF</div></div>
+          </div>
+          <div class="meta" style="font-family:var(--mono);font-size:.72rem">CH1 <b id="rlPower">—</b> · CH2 <b id="rlRun">—</b> · CH3 <b id="rlStop">—</b> · CH4 lock <b id="rlLock">—</b> · DI4 enable <b id="rlEnable">—</b> · DI3 mains <b id="rlMains">—</b></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid">
+      <div class="kpi run">
+        <div class="h"><div class="t">Running time</div><div class="ic">&#9654;</div></div>
+        <div class="v" id="dailyRun">0h 0m 0s</div>
+        <div class="bar"><i id="runBar"></i></div>
+        <div class="s"><span>Today total</span><span>Utilisation <b id="utilVal">0%</b></span></div>
+        <div class="split"><div>Current run<b id="curRunVal">—</b></div><div>Last session<b id="lastSessDur">0h 0m 0s</b></div></div>
+      </div>
+
+      <div class="kpi idle">
+        <div class="h"><div class="t">Downtime</div><div class="ic">&#9208;</div></div>
+        <div class="v" id="dailyStop">0h 0m 0s</div>
+        <div class="bar"><i class="idle" id="idleBar"></i></div>
+        <div class="s"><span>Today idle total</span><span><b id="idlesVal">0</b> idle events</span></div>
+        <div class="split"><div>Current downtime<b id="curIdleVal">—</b></div><div>Power-cut time<b id="dailyPowerStop">0h 0m 0s</b></div></div>
+      </div>
+
+      <div class="kpi cyan">
+        <div class="h"><div class="t">Total production</div><div class="ic">&#9635;</div></div>
+        <div class="v" id="countVal">0</div>
+        <div class="s"><span>Lifetime sensor count</span><span>Session <b id="sessCountVal">0</b></span></div>
+        <div class="split"><div>Last session<b id="lastSessCount">0</b></div><div>Rate<b><span id="rateVal2">0.0</span>/min</b></div></div>
+      </div>
+
+      <div class="kpi violet" id="cycleCard" style="display:none">
+        <div class="h"><div class="t">Cycle sequence</div><div class="ic">&#8635;</div></div>
+        <div class="v" id="cycleStage" style="font-size:1.5rem">—</div>
+        <div style="display:flex;gap:6px;margin-top:12px" id="cycleSteps">
+          <span class="tab" id="stepIn">1 · IN</span><span class="tab" id="stepDrill">2 · PROCESS</span><span class="tab" id="stepOut">3 · OUT</span>
+        </div>
+        <div class="s"><span>In stage <b id="cycleStageSec">0s</b></span><span>Loaded <b id="cycleLoaded">--:--:--</b></span></div>
+        <div class="split"><div>Cylinder in machine<b id="cylIn">—</b></div><div>Processing now<b id="drillNow">—</b></div></div>
+        <div class="split"><div>Processing time (this cycle)<b id="cycleProc">—</b></div><div>Rejected today<b id="cycleRej" style="color:var(--stop)">0</b></div></div>
+        <div class="split"><div>Completed today<b id="cycleDone">0</b></div><div>Incomplete / missed<b id="cycleMiss" style="color:var(--stop)">0</b></div></div>
+        <div class="s"><span>Last cycle time</span><b id="cycleLast">0s</b></div>
+      </div>
+
+      <div class="kpi" id="tempCard" style="display:none;--acc:#3b82f6">
+        <div class="h"><div class="t">IHF temperature</div><div class="ic" id="tempIc">&#127777;</div></div>
+        <svg viewBox="0 0 200 118" style="width:100%;max-width:260px;display:block;margin:4px auto 0">
+          <path d="M20 100 A80 80 0 0 1 180 100" fill="none" stroke="#e5e7eb" stroke-width="16" stroke-linecap="round"/>
+          <path id="gArc" d="M20 100 A80 80 0 0 1 180 100" fill="none" stroke="#3b82f6" stroke-width="16" stroke-linecap="round" stroke-dasharray="251.3" stroke-dashoffset="251.3" style="transition:stroke-dashoffset .6s,stroke .6s"/>
+          <text id="gVal" x="100" y="92" text-anchor="middle" font-size="30" font-weight="800" fill="#111" font-family="monospace">--</text>
+          <text id="gSv" x="100" y="112" text-anchor="middle" font-size="11" fill="#666">SV --</text>
+        </svg>
+        <div class="split"><div>Processing<b id="gProc">—</b></div><div>Temp rising<b id="gRise">—</b></div></div>
+        <div class="split"><div>Processing time<b id="gProcSec">—</b></div><div>NG count<b id="gNg" style="color:var(--stop)">—</b></div></div>
+        <div class="s"><span>Last cycle <b id="gLast">—</b></span><span>Power (DI3) <b id="gPwr">—</b></span></div>
+      </div>
+
+      <div class="kpi" id="shiftCard" style="--acc:#7c3aed;grid-column:1/-1">
+        <div class="h"><div class="t">Shift-wise (today) <span id="shiftNow" style="font-weight:700;color:#7c3aed"></span></div><div class="ic">&#9201;</div></div>
+        <table style="width:100%;border-collapse:collapse;font-size:.86rem;margin-top:6px">
+          <thead><tr style="color:#64748b;font-size:.72rem;text-transform:uppercase;letter-spacing:.06em"><th style="text-align:left;padding:4px 6px">Shift</th><th style="text-align:left;padding:4px 6px">Time</th><th style="text-align:right;padding:4px 6px">Production</th><th style="text-align:right;padding:4px 6px">Rejected</th><th style="text-align:right;padding:4px 6px">Running</th><th style="text-align:right;padding:4px 6px">Idle</th><th style="text-align:right;padding:4px 6px">Stopped</th></tr></thead>
+          <tbody id="shiftRows"></tbody>
+        </table>
+      </div>
+      <div class="kpi" id="pressCard" style="display:none;--acc:#16a34a">
+        <div class="h"><div class="t">Pressure (4–20 mA)</div><div class="ic">&#9881;</div></div>
+        <svg viewBox="0 0 200 118" style="width:100%;max-width:260px;display:block;margin:4px auto 0">
+          <path d="M20 100 A80 80 0 0 1 180 100" fill="none" stroke="#e5e7eb" stroke-width="16" stroke-linecap="round"/>
+          <path id="pArc" d="M20 100 A80 80 0 0 1 180 100" fill="none" stroke="#16a34a" stroke-width="16" stroke-linecap="round" stroke-dasharray="251.3" stroke-dashoffset="251.3" style="transition:stroke-dashoffset .6s,stroke .6s"/>
+          <text id="pVal" x="100" y="92" text-anchor="middle" font-size="30" font-weight="800" fill="#111" font-family="monospace">--</text>
+          <text id="pSub" x="100" y="112" text-anchor="middle" font-size="11" fill="#666">bar</text>
+        </svg>
+        <div class="split"><div>Loop current<b id="pMa">—</b></div><div>Range<b id="pRange">—</b></div></div>
+        <div class="s"><span>Sensor <b id="pState">—</b></span><span>Min / Max today <b id="pMinMax">—</b></span></div>
+      </div>
+
+      <div class="kpi stop" id="powerCard">
+        <div class="h"><div class="t">Mains power</div><div class="ic">&#9889;</div></div>
+        <div class="v" id="powerVal" style="font-size:1.7rem">—</div>
+        <div class="s"><span>Cuts today <b id="powerCutsVal">0</b></span><span>Off <b id="powerCutTimeVal">0h 0m 0s</b></span></div>
+        <div class="split"><div>Board temp<b id="tempInline">-- °C</b></div><div>Last stop<b id="lastSessOffTime" style="font-size:.78rem">--</b></div></div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="ph"><div><h3>Downtime by reason</h3><p>Today — reasons given by the operator</p></div><button class="btn b-ghost" onclick="openReason(true)">&#9998; Set reason</button></div>
+      <div style="padding:14px 22px" id="reasonBars"><div class="empty">No downtime reasons yet today</div></div>
+    </div>
+
+    <div class="panel">
+      <div class="ph"><div><h3>Recent events</h3><p>Last state changes from the controller</p></div><button class="btn b-ghost" onclick="showPage('logs')">View all</button></div>
+      <div class="tw"><table><thead><tr><th style="width:200px">Time</th><th>Event</th></tr></thead><tbody id="recentBody"><tr><td colspan="2" class="empty">—</td></tr></tbody></table></div>
+    </div>
+  </section>
+
+  <!-- ================= HISTORY ================= -->
+  <section id="page-folders" class="page">
+    <div class="panel">
+      <div class="ph"><div><h3>Daily records</h3><p>Saved on controller flash — survives reboot</p></div>
+        <div class="tabs"><button class="btn b-ghost" onclick="viewAllHistory()">&#9776; All days</button><button class="btn b-pri" onclick="fetchFolders()">&#8635; Refresh</button></div></div>
+      <div class="days" id="folderGrid"><div class="empty">Loading…</div></div>
+    </div>
+
+    <div class="panel" id="fileViewer" style="display:none">
+      <div class="ph">
+        <div><h3 id="currentFileTitle">—</h3><p id="fileSummary"></p></div>
+        <div class="tabs">
+          <span class="tab on g" id="btnShowRunning" onclick="showTableMode('RUNNING')">&#9654; Running</span>
+          <span class="tab" id="btnShowIdle" onclick="showTableMode('IDLE')">&#9208; Downtime</span>
+          <span class="tab" id="btnShowPower" onclick="showTableMode('POWER')">&#9889; Power cuts</span>
+        </div>
+      </div>
+      <div class="tw"><table><thead><tr id="tableHeaderRow"><th>Date</th><th>Start</th><th>End</th><th>Count</th><th>Duration</th></tr></thead><tbody id="historyBody"></tbody></table></div>
+      <div class="ph" id="fileActions" style="border-top:1px solid var(--line);border-bottom:0;justify-content:flex-end">
+        <button class="btn b-ghost" onclick="downloadCurrentFile()">&#8681; Download CSV</button>
+        <button class="btn b-dan" onclick="deleteCurrentFile()">&#128465; Delete day</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= LOGS ================= -->
+  <section id="page-logs" class="page">
+    <div class="panel">
+      <div class="ph"><div><h3>Event log</h3><p>Last 50 controller events (RAM)</p></div></div>
+      <div class="lf">
+        <span class="tab on" id="filter-ALL" onclick="filterLogs('ALL')">All</span>
+        <span class="tab" id="filter-RUNNING" onclick="filterLogs('RUNNING')">&#9654; Running</span>
+        <span class="tab" id="filter-IDLE" onclick="filterLogs('IDLE')">&#9208; Idle</span>
+        <span class="tab" id="filter-POWER" onclick="filterLogs('POWER')">&#9889; Power</span>
+      </div>
+      <div class="tw"><table><thead><tr><th style="width:200px">Time</th><th>Event</th></tr></thead><tbody id="logBody"><tr><td colspan="2" class="empty">No events yet</td></tr></tbody></table></div>
+    </div>
+  </section>
+
+  <!-- ================= SETTINGS ================= -->
+  <section id="page-settings" class="page">
+    <div class="panel">
+      <div class="ph"><div><h3 id="apiLabelTxt">Cloud</h3><p id="apiUrlTxt">—</p></div></div>
+      <div class="srow"><div><h4>Push status</h4><p>Machine <b id="apiMachName">—</b> (<span id="apiMachId" style="font-family:var(--mono)">—</span>) · every 30 s + on state change</p><p id="apiCountsVal" style="font-family:var(--mono)">OK 0 · Fail 0</p></div><div class="val" id="apiStatusVal">—</div></div>
+    </div>
+    <div class="panel" style="border-color:#c7d7ff">
+      <div class="ph"><div><h3>Inputs &amp; signal polarity</h3><p>Live DI levels (green = signal present). If status is wrong, flip the invert switch — saved on controller, no re-upload.</p></div></div>
+      <div class="srow" style="flex-direction:column;align-items:stretch">
+        <div id="diGrid" style="display:grid;grid-template-columns:repeat(8,1fr);gap:8px;max-width:560px"></div>
+      </div>
+      <div class="srow"><div><h4>RUN signal (DI4 only)</h4><p id="runLogicTxt">DI4 <b>off</b> = machine RUNNING · DI4 <b>on</b> = machine IDLE. Interpreted now: <b id="runInterp" style="font-family:var(--mono)">—</b></p></div>
+        <label class="chip" style="cursor:pointer"><input type="checkbox" id="runInvChk" onchange="setInvert()"> Invert RUN</label> <label class="chip" style="cursor:pointer"><input type="checkbox" id="seqInvChk" onchange="setInvert()"> Invert IN/PROC/OUT</label></div>
+      <div class="srow" id="pwrRow"><div><h4>POWER sense (DI3)</h4><p>Interpreted now: <b id="pwrInterp" style="font-family:var(--mono)">—</b></p></div>
+        <label class="chip" style="cursor:pointer"><input type="checkbox" id="pwrInvChk" onchange="setInvert()"> Invert POWER</label></div>
+      <div class="srow" id="estRow" style="display:none"><div><h4>EMERGENCY STOP relay</h4><p>Use this switch if the dashboard shows the wrong state (E-STOP without pressing the e-stop, or no E-STOP when it is pressed)</p></div>
+        <label class="chip" style="cursor:pointer"><input type="checkbox" id="estInvChk" onchange="setInvert()"> Invert E-STOP</label></div>
+    </div>
+    <div class="panel" style="border-color:#c7d7ff">
+      <div class="ph"><div><h3>PLC data source (PC script)</h3><p>LAN IP of the PC running the PC script (spg03_agent.py = port <b>8000</b>, abb_pm573_push.py = port <b>8080</b>) — the board reads RUNNING / IDLE + count from there. HTTP 302/404 = wrong port or path.</p></div></div>
+      <div class="srow" style="flex-direction:column;align-items:stretch;gap:10px"><p id="pcLink" class="mu">—</p>
+        <div style="display:flex;gap:10px;flex-wrap:wrap"><input class="inp" id="pcUrlInp" placeholder="http://192.168.3.100:8080/data" style="flex:1;min-width:240px"><button class="btn b-pri" onclick="savePcUrl()">Save</button></div></div>
+    </div>
+    <div class="panel" style="border-color:#e9d5ff">
+      <div class="ph"><div><h3>Cycle / rejected rule</h3><p>If the total processing ON time before OUT is less than this, the part is REJECTED (not counted). 0 = check off.</p></div></div>
+      <div class="srow"><div><h4>Min processing time (seconds)</h4><p>Lathe: 120–180 s</p></div><div style="display:flex;gap:8px"><input class="inp" id="procMinInp" type="number" min="0" max="3600" style="width:110px"><button class="btn b-pri" onclick="saveProcMin()">Save</button></div></div>
+      <div class="srow"><div><h4>Cycle timeout (seconds)</h4><p>If OUT does not come within this many seconds after IN → IDLE (until OUT comes). 0 = off</p></div><div style="display:flex;gap:8px"><input class="inp" id="cycToInp" type="number" min="0" max="7200" style="width:110px"><button class="btn b-pri" onclick="saveCycTo()">Save</button></div></div>
+      <div class="srow"><div><h4>IN-only idle time (seconds)</h4><p>DI1 (IN) ON with run / processing / OUT all OFF for this many seconds → IDLE. 0 = off (IN ON = always RUNNING)</p></div><div style="display:flex;gap:8px"><input class="inp" id="inOnlyInp" type="number" min="0" max="3600" style="width:110px"><button class="btn b-pri" onclick="saveInOnly()">Save</button></div></div>
+    </div>
+    <div class="panel" style="border-color:#ddd6fe">
+      <div class="ph"><div><h3>Shifts (3 × 8 h)</h3><p>Start time of each shift (HH:MM). When Shift A starts, the shift-wise counters reset for the new day. Shift-wise data in both the Dashboard and the API.</p></div></div>
+      <div class="srow"><div><h4>Shifts</h4><p>Number of shifts: OFF / 2 / 3 — and the start time of each shift (e.g. 06:00 / 14:00 / 22:00)</p></div><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><select class="inp" id="shN" onchange="shNChanged()" style="width:130px"><option value="0">OFF</option><option value="2">2 shift</option><option value="3" selected>3 shift</option></select><input class="inp" id="sh1" type="time" style="width:120px"><input class="inp" id="sh2" type="time" style="width:120px"><input class="inp" id="sh3" type="time" style="width:120px"><button class="btn b-pri" onclick="saveShifts()">Save</button><button class="btn b-ghost" onclick="resetShifts()">Reset counters</button></div></div>
+    </div>
+    <div class="panel" style="border-color:#bbf7d0" id="pressPanel">
+      <div class="ph"><div><h3>Pressure sensor (4–20 mA via ADS1115)</h3><p>Sensor DATA wire → 150 Ω shunt → 24V−. Both ends of the shunt go to ADS1115 A0 / GND. 4 mA = 0 bar, 20 mA = full range (printed on the sensor label, e.g. 0–10 bar).</p></div></div>
+      <div class="srow"><div><h4>Sensor range (bar at 20 mA)</h4><p>Sensor label: 0–6 / 0–10 / 0–16 bar</p></div><input class="inp" id="prRange" type="number" min="0.1" max="1000" step="0.1" style="width:110px"></div>
+      <div class="srow"><div><h4>Shunt resistor (Ω)</h4><p>The resistor that is fitted — 150 Ω recommended (max 250)</p></div><input class="inp" id="prShunt" type="number" min="10" max="300" style="width:110px"></div>
+      <div class="srow"><div><h4>RUNNING when pressure ≥ (bar)</h4><p>Hydraulic pressure present = machine running. 0 = off (run relay only)</p></div><div style="display:flex;gap:8px"><input class="inp" id="prRun" type="number" min="0" max="1000" step="1" style="width:110px"><button class="btn b-pri" onclick="savePressure()">Save</button></div></div>
+    </div>
+    <div class="panel" style="border-color:#fde68a">
+      <div class="ph"><div><h3>Downtime reason</h3><p>If the machine stays stopped this long, ask the operator for a reason — START is blocked until a reason is given (in remote mode the pendant is locked too).</p></div></div>
+      <div class="srow"><div><h4>Ask after (seconds)</h4><p>If the machine stays stopped for this many seconds: popup + START lock. 0 = OFF</p></div><input class="inp" id="rsnSec" type="number" min="0" max="7200" style="width:110px"></div>
+      <div class="srow" style="flex-direction:column;align-items:stretch;gap:10px"><div><h4>Reason list</h4><p>One reason per line</p></div>
+        <textarea class="inp" id="rsnList" rows="6" style="width:100%;box-sizing:border-box;font-family:inherit"></textarea>
+        <button class="btn b-pri" onclick="saveReasonSettings()" style="align-self:flex-start">&#128190; Save</button></div>
+    </div>
+    <div class="panel">
+      <div class="ph"><div><h3>Network</h3><p>How to reach this controller</p></div></div>
+      <div class="srow"><div><h4>LAN IP (Ethernet)</h4><p>Wired network address</p></div><div class="val ok" id="ipAddressVal">—</div></div>
+      <div class="srow"><div><h4>Hotspot IP (WiFi)</h4><p id="wifiStatusVal" class="mu">—</p></div><div class="val" id="wifiIpVal">—</div></div>
+      <div class="srow"><div><h4>Own AP</h4><p id="apNameTxt">WiFi / 12345678</p></div><div class="val mu" id="apIpVal">192.168.4.1</div></div>
+      <div class="srow" style="flex-direction:column;align-items:stretch;gap:8px"><div><h4>Ethernet IP (static)</h4><p>Empty = DHCP. Give the board a fixed IP in the plant LAN subnet (e.g. 192.168.0.81 / gw 192.168.0.1). Reboot after saving.</p></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><input class="inp" id="ethIpInp" placeholder="IP (empty = DHCP)" style="flex:1;min-width:150px"><input class="inp" id="ethGwInp" placeholder="Gateway" style="flex:1;min-width:150px"><input class="inp" id="ethMaskInp" placeholder="Mask 255.255.255.0" style="flex:1;min-width:150px"><button class="btn b-pri" onclick="saveEthCfg()">Save</button></div></div>
+      <div class="srow"><div><h4>Firmware update (OTA)</h4><p>Program over the network without USB — .bin upload</p></div><a class="btn b-ghost" href="/update" target="_blank">&#9881; Open updater</a></div>
+    </div>
+    <div class="panel">
+      <div class="ph"><div><h3>Phone hotspot</h3><p>2.4 GHz + WPA2 only. Save, then keep hotspot ON — controller joins automatically.</p></div></div>
+      <div class="srow" style="flex-direction:column;align-items:stretch;gap:10px">
+        <div style="display:flex;gap:10px;flex-wrap:wrap"><input class="inp" id="wifiSsid" list="scannedNetworks" placeholder="Hotspot name (SSID)" style="flex:1;min-width:200px"><datalist id="scannedNetworks"></datalist><button class="btn b-ghost" onclick="scanWiFi()">&#128269; Scan</button></div>
+        <input class="inp" id="wifiPass" type="password" placeholder="Password">
+        <button class="btn b-pri" onclick="saveWiFi()">&#128225; Save &amp; connect</button>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="ph"><div><h3>Maintenance</h3></div></div>
+      <div class="srow"><div><h4>Sync time from this device</h4><p>No internet? Set controller clock from this phone/PC (saved to RTC).</p></div><button class="btn b-ghost" onclick="syncTime(false)">&#128337; Sync time</button></div>
+      <div class="srow"><div><h4>Reset live counter</h4><p>Lifetime sensor count back to 0. History untouched.</p></div><button class="btn b-ghost" onclick="resetCount()">&#8634; Reset</button></div>
+      <div class="srow"><div><h4>Forget hotspot</h4><p>Clear saved WiFi credentials.</p></div><button class="btn b-ghost" onclick="forgetWiFi()">&#10006; Forget</button></div>
+      <div class="srow"><div><h4>Reboot controller</h4></div><button class="btn b-dan" onclick="rebootSystem()">&#9211; Reboot</button></div>
+      <div class="srow" id="changeIpSetting" style="display:none"><div><h4>Controller IP (preview mode)</h4><p>Page is open outside the controller.</p></div><button class="btn b-pri" onclick="changeIP()">Change IP</button></div>
+    </div>
+  </section>
+</main>
+
+<div class="toast" id="toast"></div>
+
+<!-- ================= DOWNTIME REASON MODAL ================= -->
+<div class="modal" id="reasonModal">
+  <div class="mbox">
+    <div class="mhead">
+      <h3>&#9208; Machine stopped — select a reason</h3>
+      <p id="rmSub">Machine is stopped. START works only after a reason is selected — from the pendant too.</p>
+      <div class="dt">Down for <span id="rmDown">0h 0m 0s</span></div>
+    </div>
+    <div class="mbody">
+      <div id="cloudNote" class="cnote" style="display:none"></div>
+      <div class="rgrid" id="reasonGrid"></div>
+      <input class="inp" id="reasonNote" placeholder="Note (optional) — e.g. drill bit broken" style="width:100%;box-sizing:border-box;margin-bottom:14px">
+      <div style="display:flex;gap:10px;justify-content:flex-end;align-items:center">
+        <span id="rmErr" style="color:var(--stop);font-size:.8rem;font-weight:700;margin-right:auto"></span>
+        <button class="btn b-ghost" onclick="closeReason()">Later</button>
+        <button class="btn b-pri" id="rmSave" onclick="saveReason()">&#10003; Save &amp; unlock</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ===== preview / API base ===== */
+window.IS_PREVIEW=(location.protocol==='file:')||['localhost','127.0.0.1',''].indexOf(location.hostname)!==-1||['8080','5500','3000','5173'].indexOf(location.port)!==-1;
+var API_BASE='';
+function changeIP(){var cur=localStorage.getItem('esp_ip')||'192.168.4.1';var ip=prompt('Controller IP:',cur);if(ip){ip=ip.trim().replace(/^https?:\/\//,'').replace(/\/+$/,'');localStorage.setItem('esp_ip',ip);location.reload();}}
+if(window.IS_PREVIEW){API_BASE='http://'+(localStorage.getItem('esp_ip')||'192.168.4.1');}
+
+/* ===== state ===== */
+var globalSessions=[],globalTime=null,currentViewingFile=null,availableFolders=[],currentLogFilter='ALL',lastFetchedLogs=[],isOnline=false,currentTableMode='RUNNING';
+
+/* ===== helpers ===== */
+function $(id){return document.getElementById(id);}
+function showPage(p){document.querySelectorAll('.page').forEach(function(e){e.classList.remove('active')});$('page-'+p).classList.add('active');
+  document.querySelectorAll('.nav').forEach(function(e){e.classList.remove('active')});$('nav-'+p).classList.add('active');
+  $('pageTitle').textContent={dashboard:'Live Dashboard',folders:'History',logs:'Event Log',settings:'Settings'}[p];
+  if(p==='folders'){fetchFolders();$('fileViewer').style.display='none';}}
+var toastTimer;function showToast(m){var e=$('toast');e.textContent=m;e.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(function(){e.classList.remove('show')},3000);}
+function formatH(sec){sec=parseInt(sec,10)||0;var h=Math.floor(sec/3600),m=Math.floor(sec%3600/60),s=sec%60;return h+'h '+m+'m '+s+'s';}
+function esc(s){return String(s).replace(/[&<>]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;'}[c];});}
+function setOnline(on){if(isOnline===on)return;isOnline=on;var b=$('offlineBanner');if(on)b.classList.remove('show');else{$('bannerTarget').textContent=API_BASE||(location.protocol+'//'+location.host);b.classList.add('show');$('changeIpSetting').style.display='flex';}}
+
+/* ===== live data ===== */
+var prevCount=-1;
+function fetchData(){
+  var ctl=new AbortController(),tid=setTimeout(function(){ctl.abort()},4000);
+  fetch(API_BASE+'/api/data',{signal:ctl.signal,cache:'no-store'}).then(function(r){return r.json()}).then(function(d){
+    clearTimeout(tid);setOnline(true);globalTime=d.time;
+    $('clock').textContent=d.time;
+    if(d.time&&d.time.indexOf('Wait')!==-1)syncTime(true);
+    if(d.op)$('operatorNameVal').textContent=d.op;
+    if(d.machine){$('brandMachine').textContent=(d.site?d.site+' · ':'')+d.machine;$('apiMachName').textContent=d.machine;$('apiMachId').textContent=d.machineId||'';document.title=(d.site?d.site+' — ':'')+d.machine+' — ITSYBIZZ';}
+
+    var st=d.state||(d.relay?'RUNNING':'IDLE');
+    var pill=$('statePill');pill.innerHTML='<span class="d"></span>'+st;pill.className='pill '+(st==='RUNNING'?'p-run':st==='IDLE'?'p-idle':'p-stop');
+    var hero=$('hero');hero.className='hero '+(st==='RUNNING'?'run':st==='IDLE'?'idle':'stop');
+    var txt=$('statusText'),btn=$('relayBtn'),la=$('lastActionTime');btn.classList.remove('dis');
+    if(st==='RUNNING'){txt.textContent='RUNNING';la.textContent=d.onTime;btn.innerHTML='&#9208; STOP';$('currentDurationLabel').textContent='Running for';}
+    else if(st==='IDLE'){txt.textContent='MACHINE IDLE';la.textContent=d.idleSince&&d.idleSince.indexOf('--')!==0?d.idleSince:d.offTime;btn.innerHTML='&#9654; START';$('currentDurationLabel').textContent='Idle for';}
+    else{var sw=stopLabel(d);txt.textContent='STOPPED — '+sw;la.textContent=d.stoppedSince||d.powerCutStart||d.offTime;btn.innerHTML=d.estop?'&#9940; E-STOP':(d.stopWhy==='alloff'||d.stopWhy==='blink')?'&#9632; MACHINE OFF':'&#9889; POWER CUT';btn.classList.add('dis');$('currentDurationLabel').textContent='Stopped for';}
+    $('currentDuration').textContent=formatH(d.phaseSec);
+    if(d.rsn&&d.rsn.need&&st!=='RUNNING')btn.classList.add('dis');
+
+    // production
+    if(d.count!==prevCount){$('countVal').textContent=d.count.toLocaleString();prevCount=d.count;}
+    $('todayCountVal').textContent=(d.todayCount||0).toLocaleString();
+    $('sessCountVal').textContent=d.sessCount||0;$('sessVal').textContent=d.sessions||0;
+    $('rateVal').textContent=(d.rate||0).toFixed?d.rate.toFixed(1):d.rate;$('rateVal2').textContent=$('rateVal').textContent;
+    $('lastSessCount').textContent=d.lastSessCount;$('lastSessDur').textContent=formatH(d.lastSessDur);$('lastSessOffTime').textContent=d.offTime;
+
+    // running / downtime
+    var run=parseInt(d.runSec,10)||0,idle=parseInt(d.idleSec,10)||0,stop=parseInt(d.stopSec,10)||0,tot=run+idle+stop;
+    $('dailyRun').textContent=formatH(run);$('dailyStop').textContent=formatH(idle);$('idlesVal').textContent=d.idles||0;
+    $('dailyPowerStop').textContent=formatH(d.powerCutSec||0);
+    var util=tot>0?Math.round(run*100/tot):0;$('utilVal').textContent=util+'%';$('runBar').style.width=util+'%';$('idleBar').style.width=(tot>0?Math.round(idle*100/tot):0)+'%';
+    $('curRunVal').textContent=st==='RUNNING'?formatH(d.phaseSec):'—';$('curIdleVal').textContent=st==='IDLE'?formatH(d.phaseSec):'—';
+
+    // power
+    var pv=$('powerVal'),pc=$('powerCard');
+    if(d.powerOk){pv.textContent='POWER OK';pv.style.color='var(--run)';pc.className='kpi run';}else{pv.textContent=d.estop?'E-STOP':(d.stopWhy==='alloff'?'ALL RELAY OFF':d.stopWhy==='blink'?'STATUS 0 V':'POWER CUT');pv.style.color='var(--stop)';pc.className='kpi stop';}
+    $('powerCutsVal').textContent=d.powerCuts;$('powerCutTimeVal').textContent=formatH(d.powerCutSec);
+    var t=parseFloat(d.temp);$('tempInline').textContent=(t===-99.9||isNaN(t))?'-- °C':t.toFixed(1)+' °C';
+
+    // network / api
+    if(d.ip)$('ipAddressVal').textContent=d.ip;if(d.wifiIp)$('wifiIpVal').textContent=d.wifiIp;if(d.apIp)$('apIpVal').textContent=d.apIp;
+    var ws=$('wifiStatusVal');ws.innerHTML=d.wifiOk?'<span class="ok">● Connected to '+esc(d.wifiSsid)+' ('+d.wifiRssi+' dBm)</span>':d.wifiSsid?'<span class="bad">● Not connected — retrying '+esc(d.wifiSsid)+'</span>':'<span class="mu">● No hotspot saved</span>';
+    var api=d.api||'—',col=api.indexOf('OK')===0?'var(--run)':api.indexOf('FAIL')===0?'var(--stop)':'var(--muted)';
+    $('apiStatusTop').textContent=api+(d.apiLast&&d.apiLast!=='--:--:--'?' @ '+d.apiLast:'');$('apiStatusTop').style.color=col;
+    $('apiStatusVal').textContent=api;$('apiStatusVal').style.color=col;$('apiFoot').textContent=api.split(' ')[0];
+    if(!ethCfgLoaded&&d.ethCfg){ethCfgLoaded=true;$('ethIpInp').value=d.ethCfg.ip||'';$('ethGwInp').value=d.ethCfg.gw||'';$('ethMaskInp').value=d.ethCfg.mask||'';}
+    if(d.apName){$('apNameTxt').textContent='WiFi "'+d.apName+'" / 12345678 · http://'+(d.host||'')+'.local';}
+    if(d.apiUrl){$('apiLabelTxt').textContent=d.apiLabel||'Cloud';$('apiUrlTxt').textContent=d.apiUrl+(d.apiFmt===2?'  ·  merged PLC + board data':'');}
+    $('apiCountsVal').textContent='OK '+(d.apiOk||0)+' · Fail '+(d.apiFail||0)+' · Last '+(d.apiLast||'--');
+
+    // remote relay control (profile 2)
+    if(d.noStart){$('ctaBox').style.display='none';}
+    if(d.out){powerOn=!!d.out.power;var rl=$('runLogicTxt');if(rl&&rl.dataset.r!=='1'){rl.dataset.r='1';rl.innerHTML='DI4 = ENABLE interlock (24V = machine ON allowed). DI5 = feedback (24V = RUNNING, optional). Interpreted now: <b id="runInterp" style="font-family:var(--mono)">—</b>';}$('ctaBox').style.display='none';var rb=$('remoteBox');rb.style.display='flex';
+      $('btnPower').innerHTML=powerOn?'&#9889; POWER OFF':'&#9889; POWER ON';$('btnPower').classList.toggle('on',powerOn);$('btnPower').style.display=d.out.noPwr?'none':'';
+      var running=(d.state==='RUNNING');$('btnStart').classList.toggle('lit',running);$('btnStop').classList.toggle('lit',!running&&powerOn&&d.state==='IDLE'?false:(d.state==='STOPPED'));
+      var en=d.out.enableReq?!!d.out.enable:true,pcMode=!!d.pc;$('btnStart').classList.toggle('dis',!powerOn||(!pcMode&&!!d.out.run)||!en);
+      $('rlEnable').textContent=d.out.enable?'ON':'OFF';$('rlEnable').style.color=d.out.enable?'#fff':'#ffd0d0';
+      var mn=d.out.mainsReq?!!d.out.mains:true;$('rlMains').textContent=d.out.mains?'OK':'LOST';$('rlMains').style.color=d.out.mains?'#fff':'#ffd0d0';
+      $('btnPower').classList.toggle('dis',!mn&&!powerOn);if(!mn)$('btnStart').classList.add('dis');$('btnStop').classList.toggle('dis',pcMode?false:(!d.out.run&&!d.out.stopPulse));
+      $('rlPower').textContent=d.out.power?'ON':'off';$('rlRun').textContent=d.out.startPulse?'PULSE':((d.relays&2)?'ON':'off');$('rlStop').textContent=d.out.stopPulse?'PULSE':'off';$('rlLock').textContent=(d.relays&8)?'LOCKED':'free';$('rlLock').style.color=(d.relays&8)?'#ffd0d0':'#fff';}
+    // downtime reason
+    if(d.rsn){lastRsn=d.rsn;var need=!!d.rsn.need,badge=$('reasonBadge');
+      if(need){badge.style.display='inline-flex';$('reasonBadgeTxt').textContent='REASON REQUIRED — tap to select ('+formatH(d.rsn.downSec)+')';if(!reasonDismissed&&!$('reasonModal').classList.contains('show'))openReason();}
+      else if(d.rsn.given&&st!=='RUNNING'){badge.style.display='inline-flex';$('reasonBadgeTxt').textContent='Reason: '+d.rsn.given+(d.rsn.note?' — '+d.rsn.note:'');}
+      else{badge.style.display='none';reasonDismissed=false;}
+      if(!need&&$('reasonModal').classList.contains('show')&&reasonAutoOpened)closeReason();
+      $('rmDown').textContent=formatH(d.rsn.downSec);
+      var cl=d.cloud,cn=$('cloudNote');if(cl&&cl.on&&(!cl.allow||cl.reason)){cn.style.display='block';cn.className='cnote '+(cl.allow?'ok':'hold');cn.innerHTML=(cl.allow?'&#9729; ITSYBIZZ cloud: <b>'+esc(cl.state)+'</b>'+(cl.reason?' — '+esc(cl.reason)+(cl.by?' ('+esc(cl.by)+')':''):''):'&#9729; ITSYBIZZ cloud: <b>LOCKED</b> — select the reason on the cloud dashboard (app); it will be released from there.'+(cl.msg?'<br><small>'+esc(cl.msg)+'</small>':''));
+        $('rmSub').innerHTML=cl.allow?'Released by the cloud — you can START now.':'The ITSYBIZZ cloud has LOCKED the machine. Give the reason in the cloud app, then START from here or from the pendant.';$('reasonGrid').style.display=cl.allow?'grid':'none';$('reasonNote').style.display=cl.allow?'block':'none';$('rmSave').style.display=cl.allow?'inline-flex':'none';}
+      else{cn.style.display='none';$('rmSub').innerHTML='Machine stopped for more than '+fmtSec(d.rsn.sec)+'. START works only after a reason is selected — not even from the pendant.';$('reasonGrid').style.display='grid';$('reasonNote').style.display='block';$('rmSave').style.display='inline-flex';}
+      var pcd=d.pc,ps=$('pcStatus');if(pcd){ps.style.display='inline';ps.innerHTML='&nbsp;·&nbsp; &#128187; PLC via PC: <b>'+(pcd.on?esc(pcd.status).toUpperCase()+(pcd.fmt===2?' · CV '+pcd.temp+'° · processing '+(pcd.speed?'ON':'off')+' · count '+pcd.len:' · '+pcd.speed+' mm/min · '+pcd.len.toLocaleString()+' Mtr'):'OFFLINE ('+pcd.age+'s)')+'</b>'+(d.net?' &nbsp;·&nbsp; &#127760; Internet: <b>'+(d.net.eth?'LAN '+esc(d.net.ethIp):(d.net.wifi?'WiFi':'none'))+'</b>':'');
+        if(!pcSetLoaded){pcSetLoaded=true;$('pcUrlInp').value=pcd.url||'';}$('pcLink').textContent=pcd.on?'● Connected · HTTP '+pcd.http+' · '+pcd.age+'s ago · PC status: '+pcd.status.toUpperCase()+' · speed '+pcd.speed+' · '+pcd.len+' Mtr':'● Not reachable (HTTP '+pcd.http+', last OK '+pcd.age+'s ago) — is the PC script running? correct port (8000 / 8080)? Firewall?';$('pcLink').style.color=pcd.on?'var(--run)':'var(--stop)';}
+      var cs=$('cloudStatus');if(cl){cs.style.display='inline';cs.innerHTML='&#9729; Cloud control: <b>'+(cl.on?esc(cl.state)+' / '+esc(cl.cmd):'offline')+'</b>';}
+      if(d.out&&need){$('btnStart').classList.add('dis');}
+      if(!rsnSetLoaded&&d.rsn.list){rsnSetLoaded=true;$('rsnSec').value=d.rsn.sec;$('rsnList').value=d.rsn.list.split('|').join('\n');}}
+    // IHF temperature gauge (PC format 2)
+    if(d.pc&&d.pc.fmt===2){var tc=$('tempCard');tc.style.display='';var cv=+d.pc.temp||0,sv=+d.pc.sv||0,r=sv>0?cv/sv:cv/1000;r=Math.max(0,Math.min(1.15,r));
+      var col=r<0.3?'#3b82f6':r<0.6?'#16a34a':r<0.85?'#eab308':r<1?'#f97316':'#dc2626';
+      $('gArc').setAttribute('stroke-dashoffset',(251.3*(1-Math.min(1,r))).toFixed(1));$('gArc').setAttribute('stroke',col);
+      $('gVal').textContent=d.pc.on?cv:'--';$('gVal').setAttribute('fill',col);$('gSv').textContent='SV '+(sv||'--')+(d.pc.on?'':' · PC offline');
+      tc.style.setProperty("--acc",col);$('gProc').textContent=d.pc.proc?'ON':'off';$('gProc').style.color=d.pc.proc?'var(--run)':'';
+      $('gRise').textContent=d.pc.rising?'YES ↑':'no';$('gRise').style.color=d.pc.rising?'#f97316':'';
+      $('gProcSec').textContent=d.pc.proc?(d.pc.procSec+' s'+(d.pc.procSec>=120?' ✓ OK':' (<120 = NG)')):'—';$('gProcSec').style.color=d.pc.proc?(d.pc.procSec>=120?'var(--run)':'#f97316'):'';
+      $('gNg').textContent=d.pc.ng;$('gLast').textContent=d.pc.lastCycle?(d.pc.lastCycle+' s = '+(d.pc.lastOk===1?'OK':'NG')):'—';$('gPwr').textContent=d.powerOk?'OK':'CUT';$('gPwr').style.color=d.powerOk?'':'var(--stop)';}
+    // shift-wise table
+    if(d.shift&&d.shift.n!==undefined){$('shiftCard').style.display=d.shift.n?'':'none';if(!shiftSetLoaded&&$('shN')){$('shN').value=String(d.shift.n);shNChanged();}}
+    if(d.shift&&d.shift.list&&d.shift.list.length){var sh=d.shift;$('shiftNow').textContent=sh.cur>=0?('· Shift '+sh.name+' running ('+sh.list[sh.cur].s+'–'+sh.list[sh.cur].e+')'):'· waiting for time sync';
+      $('shiftRows').innerHTML=sh.list.map(function(x,i){var cur=i===sh.cur;var st=cur?'background:#f5f3ff;font-weight:700':'';return'<tr style="'+st+'"><td style="padding:6px;border-top:1px solid #eef2f7">Shift '+x.n+(cur?' &#9679;':'')+'</td><td style="padding:6px;border-top:1px solid #eef2f7;font-family:monospace">'+x.s+'–'+x.e+'</td><td style="padding:6px;border-top:1px solid #eef2f7;text-align:right;font-family:monospace;font-size:1rem">'+x.count+'</td><td style="padding:6px;border-top:1px solid #eef2f7;text-align:right;color:'+(x.rej?'var(--stop)':'inherit')+'">'+x.rej+'</td><td style="padding:6px;border-top:1px solid #eef2f7;text-align:right;color:var(--run)">'+formatH(x.run)+'</td><td style="padding:6px;border-top:1px solid #eef2f7;text-align:right;color:var(--idle)">'+formatH(x.idle)+'</td><td style="padding:6px;border-top:1px solid #eef2f7;text-align:right;color:var(--stop)">'+formatH(x.stop)+'</td></tr>'}).join('');
+      if(!shiftSetLoaded&&$('sh1')){shiftSetLoaded=true;$('sh1').value=sh.list[0].s;$('sh2').value=sh.list[1].s;if(sh.list[2])$('sh3').value=sh.list[2].s;}}
+    else if(d.shift&&!d.shift.n&&!shiftSetLoaded&&$('sh1')){shiftSetLoaded=true;}
+    // pressure gauge (ADS1115 + 4-20 mA)
+    if(d.press&&d.press.ok){var pc=$('pressCard');pc.style.display='';var pb=+d.press.bar,pm=+d.press.ma,pr=+d.press.range||1,pf=d.press.fault,pq=pr>0?pb/pr:0;pq=Math.max(0,Math.min(1,pq));
+      var pcol=pf?'#9ca3af':pq<0.6?'#16a34a':pq<0.8?'#eab308':pq<0.9?'#f97316':'#dc2626';
+      $('pArc').setAttribute('stroke-dashoffset',(251.3*(1-(pf?0:pq))).toFixed(1));$('pArc').setAttribute('stroke',pcol);
+      $('pVal').textContent=pf?'--':pb.toFixed(2);$('pVal').setAttribute('fill',pcol);$('pSub').textContent=pf?(pf===2?'OVER RANGE (>20 mA)':'NO SIGNAL (<3.5 mA)'):'bar  ('+Math.round(pq*100)+'% of '+pr+' bar)';
+      pc.style.setProperty('--acc',pcol);$('pMa').textContent=pm.toFixed(2)+' mA';$('pRange').textContent='4–20 mA = 0–'+pr+' bar';
+      $('pState').textContent=pf?(pf===2?'OVER':'WIRE BREAK / OFF'):'OK';$('pState').style.color=pf?'var(--stop)':'var(--run)';
+      $('pMinMax').textContent=pf?'—':(+d.press.min).toFixed(1)+' / '+(+d.press.max).toFixed(1)+' bar';
+      if(!pressSetLoaded&&$('prRange')){pressSetLoaded=true;$('prRange').value=pr;$('prShunt').value=d.press.shunt;$('prRun').value=d.press.runBar||0;}}
+    // loaded-but-idle badge (sequence profiles)
+    if(d.seq){var sb=$('seqBadge');if(d.seq.stage>0&&st!=='RUNNING'){sb.style.display='inline-flex';sb.innerHTML='&#9881; '+(d.seq.stage===1?'Part loaded (cylinder IN) — waiting for processing':'Processing seen — waiting for OUT')+' · '+formatH(d.seq.stageSec)+' · machine '+st;}else sb.style.display='none';}
+    if(d.seq){var pm=d.seq.procMin||0,ps=d.seq.procSec||0;$('cycleProc').textContent=d.seq.stage>=1?(ps+' s'+(pm?(ps>=pm?' ✓':' / '+pm+' s'):'')):'—';$('cycleProc').style.color=d.seq.stage>=1&&pm?(ps>=pm?'var(--run)':'#f97316'):'';$('cycleRej').textContent=d.seq.rejected||0;if(!procMinLoaded&&$('procMinInp')){procMinLoaded=true;$('procMinInp').value=pm;if($('inOnlyInp'))$('inOnlyInp').value=d.seq.inOnlyS||0;if($('cycToInp'))$('cycToInp').value=d.seq.cycTo||0;}}
+    // cycle sequence card (CNC05 profile)
+    if(d.seq){var s=d.seq;$('cycleCard').style.display='block';$('cycleStage').textContent=s.name;
+      $('cycleStage').style.color=s.stage===0?'var(--muted)':s.stage===1?'var(--idle)':'var(--run)';
+      $('stepIn').className='tab'+(s.stage>=1?' on a':'');$('stepDrill').className='tab'+(s.stage>=2?' on g':'');$('stepOut').className='tab'+(s.out?' on':'');
+      $('cylIn').textContent=s.in?'YES':'no';$('cylIn').style.color=s.in?'var(--run)':'var(--muted)';$('drillNow').textContent=s.drill?'YES':'no';$('drillNow').style.color=s.drill?'var(--run)':'var(--muted)';
+      $('cycleStageSec').textContent=s.stageSec+'s';$('cycleLoaded').textContent=s.loaded;$('cycleDone').textContent=s.completed;$('cycleMiss').textContent=s.incomplete;$('cycleLast').textContent=formatH(s.lastCycleSec);}
+    // inputs diagnostic
+    var diLab=d.seq?{0:'IN (cyl)',1:'DRILL',2:'power',3:'run',4:'OUT'}:d.out?{0:'sensor',2:'power',3:'ENABLE',4:'feedback'}:{0:'sensor',2:'power',3:'run'};
+    if(d.pins){diLab={};var pm={in:'IN',proc:'PROC',proc2:'PROC',proc3:'PROC',out:'OUT',cnt:'COUNT',run:'RUN',pwr:'POWER',est:'E-STOP'};Object.keys(pm).forEach(function(k){var n=d.pins[k];if(n>0)diLab[n-1]=(diLab[n-1]?diLab[n-1]+'+':'')+pm[k]});
+      var rl=$('runLogicTxt');if(rl&&!d.out){var rp='DI'+d.pins.run,rm=d.runMode;var rt=rm==='blink'?rp+' <b>blink</b> = RUNNING · 24 V steady = IDLE · 0 V 20 s = STOPPED':rm==='pulse'?rp+' <b>pulse</b> (proximity) = RUNNING · no pulse = IDLE':rm==='0v'?rp+' <b>0 V</b> = RUNNING · 24 V = IDLE':rp+' <b>24 V</b> = RUNNING · 0 V = IDLE';if(d.pins.in===d.pins.run)rt+=' (IN relay is also RUN)';rl.innerHTML=rt+'. Interpreted now: <b id="runInterp" style="font-family:var(--mono)">—</b>';var rh=rl.parentNode.querySelector('h4');if(rh)rh.textContent='RUN signal ('+rp+')';}
+      var eh=document.querySelector('#estRow h4');if(eh&&d.pins.est)eh.textContent='EMERGENCY STOP relay (DI'+d.pins.est+': '+(d.estMode==='blink'?'blink = E-STOP':d.estMode==='0v'?'0 V = E-STOP, 24 V normal':'24 V = E-STOP')+')';
+      var ph=document.querySelector('#pwrRow h4');if(ph&&d.pins.pwr)ph.textContent='POWER sense (DI'+d.pins.pwr+')';}
+    if(d.di){$('diGrid').innerHTML=d.di.map(function(v,i){var used=(i in diLab);var lab=diLab[i]||'';
+        return'<div style="text-align:center;padding:8px 4px;border-radius:10px;border:1px solid '+(used?'var(--brand)':'var(--line)')+';background:'+(v?'var(--run-bg)':'#fff')+';box-shadow:var(--sh1);opacity:'+(used?'1':'.45')+'"><div style="font-size:.65rem;color:var(--muted);font-weight:800">DI'+(i+1)+'</div><div style="font-family:var(--mono);font-weight:800;color:'+(v?'var(--run)':'var(--muted)')+'">'+(v?'ON':'off')+'</div><div style="font-size:.6rem;color:var(--brand);font-weight:700">'+lab+'</div></div>'}).join('');
+      if(!invBusy){$('runInvChk').checked=!!d.runInvert;$('pwrInvChk').checked=!!d.pwrInvert;$('seqInvChk').checked=!!d.seqInvert;$('estInvChk').checked=!!d.estopInvert;}if(d.estopSense)$('estRow').style.display='';
+      $('runInterp').textContent=d.runSig?'RUNNING':'IDLE';$('runInterp').style.color=d.runSig?'var(--run)':'var(--idle)';
+      var pr=$('pwrRow');if(pr&&d.powerSense!==undefined)pr.style.display=d.powerSense?'':'none';$('pwrInterp').textContent=d.powerOk?'POWER OK':'POWER CUT';$('pwrInterp').style.color=d.powerOk?'var(--run)':'var(--stop)';}
+    if(d.logs)lastFetchedLogs=d.logs;renderLogs();renderRecent();
+  }).catch(function(){clearTimeout(tid);setOnline(false);$('statusText').textContent='NO CONNECTION';$('hero').className='hero';$('clock').textContent='Offline';});
+}
+
+/* ===== actions ===== */
+var powerOn=false;
+function cmd(c){if(c==='power_off'&&!confirm('Switch the machine POWER OFF? (it will show STOPPED)'))return;
+  fetch(API_BASE+'/api/cmd?c='+c,{method:'POST'}).then(function(r){return r.text()}).then(function(t){if(t==='REASON'){showToast('Select a downtime reason first');openReason();}else showToast(t==='BLOCKED'?'Blocked: DI3 mains + DI4 enable need 24V, then POWER ON':c.replace('_',' ').toUpperCase()+' → '+t);setTimeout(fetchData,300);}).catch(function(){showToast('Connection error')});}
+var invBusy=false;
+function setInvert(){invBusy=true;var r=$('runInvChk').checked?1:0,p=$('pwrInvChk').checked?1:0,q=$('seqInvChk').checked?1:0,e=$('estInvChk').checked?1:0;
+  fetch(API_BASE+'/api/invert',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'run='+r+'&pwr='+p+'&seq='+q+'&est='+e}).then(function(){showToast('Polarity saved');setTimeout(function(){invBusy=false;fetchData();},800);}).catch(function(){showToast('Failed');invBusy=false;});}
+var timeSyncBusy=false;
+function syncTime(auto){if(timeSyncBusy)return;timeSyncBusy=true;fetch(API_BASE+'/api/settime',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'t='+Math.floor(Date.now()/1000)}).then(function(r){return r.text()}).then(function(t){showToast('Controller time set: '+t);setTimeout(function(){timeSyncBusy=false},auto?30000:2000);}).catch(function(){if(!auto)showToast('Time sync failed');setTimeout(function(){timeSyncBusy=false},10000);});}
+function editOperator(){var c=$('operatorNameVal').textContent,n=prompt('Operator name:',c==='Loading…'?'':c);if(n&&n.trim()){fetch(API_BASE+'/api/setoperator',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'op='+encodeURIComponent(n.trim())}).then(function(){showToast('Operator updated');fetchData();});}}
+function toggleRelay(){fetch(API_BASE+'/api/relay',{method:'POST'}).then(function(r){return r.text()}).then(function(res){if(res==='REASON'){showToast('Select a downtime reason first');openReason();}else if(res==='BLOCKED')showToast('⚡ Power cut — START blocked until power returns');else showToast(res==='ON'?'Machine started':'Machine stopped');fetchData();}).catch(function(){showToast('Connection error')});}
+function resetCount(){if(!confirm('Reset lifetime counter to 0?'))return;fetch(API_BASE+'/api/reset',{method:'POST'}).then(function(){showToast('Counter reset');fetchData();});}
+function rebootSystem(){if(!confirm('Reboot the controller?'))return;fetch(API_BASE+'/api/reboot',{method:'POST'}).then(function(){showToast('Rebooting…')});}
+function saveWiFi(){var s=$('wifiSsid').value,p=$('wifiPass').value;if(!s){showToast('SSID required');return;}fetch(API_BASE+'/api/wifi',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'ssid='+encodeURIComponent(s)+'&pass='+encodeURIComponent(p)}).then(function(){showToast('Saved — keep hotspot ON');$('wifiPass').value='';});}
+function forgetWiFi(){if(!confirm('Clear saved hotspot?'))return;fetch(API_BASE+'/api/wifi',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'ssid=&pass='}).then(function(){showToast('WiFi cleared')});}
+function scanWiFi(){var dl=$('scannedNetworks'),inp=$('wifiSsid');inp.placeholder='Scanning…';dl.innerHTML='';showToast('Scanning 5-8 s…');fetch(API_BASE+'/api/wifiscan').then(function(r){return r.json()}).then(function(d){if(!d.networks||!d.networks.length){inp.placeholder='No networks';return;}inp.placeholder='Select or type SSID';d.networks.forEach(function(s){var o=document.createElement('option');o.value=s;dl.appendChild(o);});showToast(d.networks.length+' networks');}).catch(function(){inp.placeholder='Scan error'});}
+
+/* ===== downtime reason ===== */
+var procMinLoaded=false,pressSetLoaded=false,shiftSetLoaded=false,pcSetLoaded=false,lastRsn=null,reasonSel='',reasonDismissed=false,reasonAutoOpened=false,rsnSetLoaded=false,lastReasonFetch=0;
+function openReason(manual){var m=$('reasonModal');if(!lastRsn)return;reasonAutoOpened=!manual;reasonSel='';$('rmErr').textContent='';
+  var list=(lastRsn.list||'').split('|').filter(function(x){return x.trim()});
+  $('reasonGrid').innerHTML=list.map(function(r){return'<div class="rbtn" onclick="pickReason(this,\''+esc(r).replace(/'/g,"\\'")+'\')">'+esc(r)+'</div>'}).join('');
+  if(lastRsn.given){$('reasonNote').value=lastRsn.note||'';var el=[].slice.call(document.querySelectorAll('.rbtn')).filter(function(e){return e.textContent===lastRsn.given})[0];if(el)pickReason(el,lastRsn.given);}else $('reasonNote').value='';
+  m.classList.add('show');}
+function closeReason(){$('reasonModal').classList.remove('show');if(lastRsn&&lastRsn.need)reasonDismissed=true;}
+function pickReason(el,r){reasonSel=r;document.querySelectorAll('.rbtn').forEach(function(e){e.classList.remove('sel')});el.classList.add('sel');}
+function saveReason(){if(!reasonSel){$('rmErr').textContent='Select a reason';return;}
+  fetch(API_BASE+'/api/reason',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'r='+encodeURIComponent(reasonSel)+'&note='+encodeURIComponent($('reasonNote').value.trim())}).then(function(r){return r.text()}).then(function(t){
+    if(t==='OK'){showToast('Reason saved — START unlocked');$('reasonModal').classList.remove('show');reasonDismissed=false;setTimeout(fetchData,300);setTimeout(loadReasonBars,800);}else if(t==='CLOUD')showToast('Cloud lock is active — give the reason in the ITSYBIZZ app/dashboard');else showToast(t);}).catch(function(){showToast('Connection error')});}
+var ethCfgLoaded=false;function saveEthCfg(){fetch(API_BASE+'/api/ethcfg',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'ip='+encodeURIComponent($('ethIpInp').value.trim())+'&gw='+encodeURIComponent($('ethGwInp').value.trim())+'&mask='+encodeURIComponent($('ethMaskInp').value.trim())}).then(function(r){return r.text()}).then(function(t){showToast(t);if(t.indexOf('galat')<0&&confirm('Reboot now?'))fetch(API_BASE+'/api/reboot',{method:'POST'});}).catch(function(){showToast('Failed')});}
+function shNChanged(){var n=+$('shN').value;['sh1','sh2','sh3'].forEach(function(id,i){$(id).style.display=(n&&i<n)?'':'none'});}
+function saveShifts(){var n=+$('shN').value,a=$('sh1').value,b=$('sh2').value,c=$('sh3').value;if(n&&(!a||!b||(n===3&&!c)))return showToast('Enter the shift times');var body='n='+n+(n?'&s1='+a+'&s2='+b+(c?'&s3='+c:''):'');fetch(API_BASE+'/api/shifts',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body}).then(function(r){showToast(r.ok?'Shift times saved':'Failed')}).catch(function(){showToast('Failed')});}
+function resetShifts(){if(!confirm('Shift-wise counters reset?'))return;fetch(API_BASE+'/api/shifts',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'reset=1'}).then(function(){showToast('Shift counters reset')});}
+function saveCycTo(){var v=parseInt($('cycToInp').value,10);if(isNaN(v)||v<0)v=0;fetch(API_BASE+'/api/procmin',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'cycto='+v}).then(function(){showToast('Cycle timeout saved')}).catch(function(){showToast('Failed')});}
+function saveInOnly(){var v=parseInt($('inOnlyInp').value,10);if(isNaN(v)||v<0)v=0;fetch(API_BASE+'/api/procmin',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'inonly='+v}).then(function(){showToast('IN-only idle time saved')}).catch(function(){showToast('Failed')});}
+function saveProcMin(){var v=parseInt($('procMinInp').value,10);if(isNaN(v)||v<0)v=0;fetch(API_BASE+'/api/procmin',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'sec='+v}).then(function(){showToast('Min processing time saved')}).catch(function(){showToast('Failed')});}
+function savePressure(){var r=parseFloat($('prRange').value),sh=parseFloat($('prShunt').value),rb=parseFloat($('prRun').value);if(isNaN(r)||r<=0)r=10;if(isNaN(sh)||sh<=0)sh=150;if(isNaN(rb)||rb<0)rb=0;fetch(API_BASE+'/api/pressure',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'range='+r+'&shunt='+sh+'&run='+rb}).then(function(){showToast('Pressure settings saved')}).catch(function(){showToast('Failed')});}
+function savePcUrl(){var u=$('pcUrlInp').value.trim();fetch(API_BASE+'/api/pcurl',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'url='+encodeURIComponent(u)}).then(function(r){return r.text()}).then(function(t){showToast(t==='OK'?'PC URL saved':t)}).catch(function(){showToast('Failed')});}
+function fmtSec(x){x=parseInt(x,10)||0;return x>=60&&x%60===0?(x/60)+' min':x+' sec';}
+function saveReasonSettings(){var m=parseInt($('rsnSec').value,10);if(isNaN(m)||m<0)m=0;var l=$('rsnList').value.split('\n').map(function(x){return x.trim()}).filter(function(x){return x}).join('|');
+  fetch(API_BASE+'/api/reasons',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'sec='+m+'&list='+encodeURIComponent(l)}).then(function(){showToast('Reason settings saved');rsnSetLoaded=false;}).catch(function(){showToast('Failed')});}
+function todayIdleFile(){if(!globalTime||globalTime.length<8||globalTime[2]!=='/')return null;return'idle_'+globalTime.substr(0,2)+'_'+globalTime.substr(3,2)+'_'+globalTime.substr(6,2)+'.csv';}
+function loadReasonBars(){var f=todayIdleFile();if(!f)return;lastReasonFetch=Date.now();
+  fetch(API_BASE+'/api/idlelog?file='+f).then(function(r){return r.json()}).then(function(d){var agg={},tot=0;(d.idles||[]).forEach(function(x){var r=(x.r||'').split(' - ')[0].trim();if(!r||/signal|START|STOP|feedback|dashboard|button|boot|POWER ON|MAINS|remote|manual/i.test(r))r='(no reason)';var v=parseInt(x.dur,10)||0;agg[r]=(agg[r]||0)+v;tot+=v;});
+    var keys=Object.keys(agg).sort(function(a,b){return agg[b]-agg[a]});var b=$('reasonBars');
+    if(!keys.length){b.innerHTML='<div class="empty">No downtime reasons yet today</div>';return;}
+    b.innerHTML=keys.map(function(k){var pc=tot?Math.round(agg[k]*100/tot):0;return'<div class="rbar"><div class="nm" title="'+esc(k)+'">'+esc(k)+'</div><div class="tr"><i style="width:'+pc+'%"></i></div><div class="vv">'+formatH(agg[k])+'</div></div>'}).join('')+'<div class="rbar" style="color:var(--muted);font-size:.74rem"><div class="nm">Total</div><div class="tr" style="background:transparent"></div><div class="vv">'+formatH(tot)+'</div></div>';
+  }).catch(function(){});}
+setInterval(function(){if(isOnline&&Date.now()-lastReasonFetch>30000)loadReasonBars();},5000);
+
+/* ===== logs ===== */
+function stopLabel(d){if(d.estop)return'EMERGENCY STOP';if(d.stopWhy==='alloff')return'MACHINE OFF (all relays OFF)';if(d.stopWhy==='blink')return'MACHINE OFF (status 0 V)';return'POWER CUT';}
+function logClass(e){if(e.indexOf('POWER CUT')!==-1)return'r';if(e.indexOf('POWER RESTORED')!==-1||e.indexOf('RUNNING')!==-1||e.indexOf('Connected')!==-1)return'g';if(e.indexOf('IDLE')!==-1||e.indexOf('STOP')!==-1||e.indexOf('Disconnected')!==-1)return'a';return'b';}
+function filterLogs(t){currentLogFilter=t;['ALL','RUNNING','IDLE','POWER'].forEach(function(k){$('filter-'+k).classList.remove('on')});$('filter-'+t).classList.add('on');renderLogs();}
+function renderLogs(){var b=$('logBody');if(!lastFetchedLogs.length){b.innerHTML='<tr><td colspan="2" class="empty">No events yet</td></tr>';return;}
+  var f=lastFetchedLogs;if(currentLogFilter==='RUNNING')f=f.filter(function(l){return l.e.indexOf('RUNNING')!==-1});else if(currentLogFilter==='IDLE')f=f.filter(function(l){return l.e.indexOf('IDLE')!==-1||l.e.indexOf('STOP')!==-1});else if(currentLogFilter==='POWER')f=f.filter(function(l){return l.e.indexOf('POWER')!==-1});
+  b.innerHTML=f.length?f.map(function(l){return'<tr><td>'+esc(l.t)+'</td><td class="'+logClass(l.e)+'">'+esc(l.e)+'</td></tr>'}).join(''):'<tr><td colspan="2" class="empty">No matching events</td></tr>';}
+function renderRecent(){var b=$('recentBody');var f=lastFetchedLogs.filter(function(l){return/RUNNING|IDLE|STOPPED|POWER/.test(l.e)}).slice(0,6);b.innerHTML=f.length?f.map(function(l){return'<tr><td>'+esc(l.t)+'</td><td class="'+logClass(l.e)+'">'+esc(l.e)+'</td></tr>'}).join(''):'<tr><td colspan="2" class="empty">No state changes yet</td></tr>';}
+
+/* ===== history ===== */
+function fetchFolders(){fetch(API_BASE+'/api/folders').then(function(r){return r.json()}).then(function(d){availableFolders=(d.folders||[]).sort().reverse();var g=$('folderGrid');
+  if(!availableFolders.length){g.innerHTML='<div class="empty">No records yet — a file is created when a session or idle period completes.</div>';return;}
+  g.innerHTML=availableFolders.map(function(f){var n=f.replace('data_','').replace('.csv','').replace(/_/g,'/');return'<div class="day" onclick="viewFolder(\''+f+'\')"><div class="ic">&#128197;</div><b>'+n+'</b><small>tap to open</small></div>'}).join('');
+}).catch(function(){$('folderGrid').innerHTML='<div class="empty bad">Could not load — controller offline?</div>'});}
+function viewFolder(f){currentViewingFile=f;$('currentFileTitle').textContent='Records · '+f.replace('data_','').replace('.csv','').replace(/_/g,'/');$('fileActions').style.display='flex';$('fileViewer').style.display='block';
+  fetch(API_BASE+'/api/history?file='+f).then(function(r){return r.json()}).then(function(d){globalSessions=d.sessions||[];showTableMode(currentTableMode);}).catch(function(){$('historyBody').innerHTML='<tr><td colspan="5" class="empty bad">Failed to load</td></tr>'});}
+function viewAllHistory(){if(!availableFolders.length){showToast('No records');return;}currentViewingFile=null;$('currentFileTitle').textContent='All days';$('fileActions').style.display='none';$('fileViewer').style.display='block';
+  var all=[],ch=Promise.resolve();availableFolders.forEach(function(f){ch=ch.then(function(){return fetch(API_BASE+'/api/history?file='+f).then(function(r){return r.json()}).then(function(d){if(d.sessions)all=all.concat(d.sessions)}).catch(function(){})})});
+  ch.then(function(){globalSessions=all;showTableMode(currentTableMode);showToast(all.length+' sessions loaded');});}
+function downloadCurrentFile(){if(!currentViewingFile)return;var base=currentViewingFile.replace('data_','');var pre={RUNNING:'data_',IDLE:'idle_',POWER:'power_'}[currentTableMode];window.open(API_BASE+'/api/download?file='+pre+base,'_blank');}
+function deleteCurrentFile(){if(!currentViewingFile)return;if(!confirm('Delete ALL records (running, downtime, power) for this day?'))return;fetch(API_BASE+'/api/cleardata?file='+currentViewingFile,{method:'POST'}).then(function(){showToast('Day deleted');$('fileViewer').style.display='none';fetchFolders();});}
+function showTableMode(m){currentTableMode=m;var map={RUNNING:['btnShowRunning','g'],IDLE:['btnShowIdle','a'],POWER:['btnShowPower','r']};Object.keys(map).forEach(function(k){var e=$(map[k][0]);e.className='tab'+(k===m?' on '+map[k][1]:'')});
+  if(m==='RUNNING')renderRunning();else if(m==='IDLE')loadIdle();else loadPower();}
+function filesFor(prefix){var files=currentViewingFile?[currentViewingFile]:availableFolders;return files.map(function(f){return f.replace('data_',prefix)});}
+function loadList(prefix,api,key,cb){var fs=filesFor(prefix),all=[],ch=Promise.resolve();fs.forEach(function(pf){ch=ch.then(function(){return fetch(API_BASE+'/api/'+api+'?file='+pf).then(function(r){return r.json()}).then(function(d){if(d[key])all=all.concat(d[key])}).catch(function(){})})});ch.then(function(){cb(all)});}
+function renderRunning(){$('tableHeaderRow').innerHTML='<th>Date</th><th>Start</th><th>End</th><th>Count</th><th>Duration</th>';var b=$('historyBody');
+  if(!globalSessions.length){b.innerHTML='<tr><td colspan="5" class="empty">No running sessions</td></tr>';$('fileSummary').textContent='';return;}
+  var tc=0,td=0;globalSessions.forEach(function(s){tc+=parseInt(s.c,10)||0;td+=parseInt(s.dur,10)||0});$('fileSummary').textContent=globalSessions.length+' sessions · '+tc.toLocaleString()+' items · '+formatH(td)+' running';
+  b.innerHTML=globalSessions.map(function(s){return'<tr><td>'+s.d+'</td><td class="g">'+s.s+'</td><td class="a">'+s.e+'</td><td class="b">'+s.c+'</td><td class="k">'+formatH(s.dur)+'</td></tr>'}).join('');}
+function loadIdle(){$('tableHeaderRow').innerHTML='<th>Date</th><th>Idle start</th><th>Idle end</th><th>Downtime</th><th>Reason</th>';$('historyBody').innerHTML='<tr><td colspan="5" class="empty">Loading…</td></tr>';
+  loadList('idle_','idlelog','idles',function(all){var b=$('historyBody');if(!all.length){b.innerHTML='<tr><td colspan="5" class="empty">No downtime recorded</td></tr>';$('fileSummary').textContent='';return;}
+    var td=0;all.forEach(function(x){td+=parseInt(x.dur,10)||0});$('fileSummary').textContent=all.length+' idle events · '+formatH(td)+' total downtime';
+    b.innerHTML=all.map(function(x){return'<tr><td>'+x.d+'</td><td class="a">'+x.s+'</td><td class="g">'+x.e+'</td><td class="k">'+formatH(x.dur)+'</td><td>'+esc(x.r||'')+'</td></tr>'}).join('');});}
+function loadPower(){$('tableHeaderRow').innerHTML='<th>Date</th><th>Cut start</th><th>Restored</th><th>Duration</th><th></th>';$('historyBody').innerHTML='<tr><td colspan="5" class="empty">Loading…</td></tr>';
+  loadList('power_','powerlog','cuts',function(all){var b=$('historyBody');if(!all.length){b.innerHTML='<tr><td colspan="5" class="empty">No power cuts recorded</td></tr>';$('fileSummary').textContent='';return;}
+    var td=0;all.forEach(function(x){td+=parseInt(x.dur,10)||0});$('fileSummary').textContent=all.length+' power cuts · '+formatH(td)+' total';
+    b.innerHTML=all.map(function(x){return'<tr><td>'+x.d+'</td><td class="r">'+x.s+'</td><td class="g">'+x.e+'</td><td class="k">'+formatH(x.dur)+'</td><td></td></tr>'}).join('');});}
+
+/* ===== init ===== */
+if(window.IS_PREVIEW){$('changeIpSetting').style.display='flex';if(!localStorage.getItem('esp_ip'))setTimeout(changeIP,300);}
+setInterval(fetchData,1000);fetchData();
+</script>
+</body>
+</html>

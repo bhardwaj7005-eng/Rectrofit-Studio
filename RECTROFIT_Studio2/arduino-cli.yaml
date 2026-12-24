@@ -1,0 +1,7 @@
+board_manager:
+  additional_urls:
+    - https://espressif.github.io/arduino-esp32/package_esp32_index.json
+directories:
+  data: 'C:\Users\VIVEK BHARDWAJ\.arduino15'
+  downloads: 'C:\Users\VIVEK BHARDWAJ\.arduino15\staging'
+  user: 'C:\Users\VIVEK BHARDWAJ\Documents\Arduino'

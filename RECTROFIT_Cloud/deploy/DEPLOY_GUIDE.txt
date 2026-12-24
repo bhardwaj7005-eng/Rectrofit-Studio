@@ -1,0 +1,88 @@
+RECTROFIT Cloud — INTERNET SERVER PAR DEPLOY (Windows Server / Windows VPS + HTTPS)
+====================================================================================
+Portal (server.py) server par sirf 127.0.0.1:8800 par chalta hai. Bahar se sirf HTTPS (port 443) — Caddy
+(free web server) aage baithta hai aur Let's Encrypt ka certificate KHUD leta / renew karta hai.
+Board https:// ka certificate jaanchta hai (CA bundle) — isliye asli DOMAIN chahiye, sirf IP se nahi chalega.
+
+-------------------------------------------------------------------------------
+0) PEHLE YE TAYYAR RAKHO
+-------------------------------------------------------------------------------
+  a) Windows VPS / server — public IP, RDP login. 2 vCPU / 4 GB RAM / 40 GB disk kaafi hai.
+  b) VPS provider ke control panel (firewall / security group) me TCP 80 aur 443 INBOUND kholo.
+     (3389 RDP sirf apne office IP ke liye kholo, agar panel me option ho.)
+  c) Domain: company domain ka ek subdomain, jaise  cloud.<aapki-company>.com
+     Domain ke DNS me "A record":  cloud  ->  server ka public IP.   Check: cmd me  nslookup cloud.<company>.com
+     (Domain nahi hai? Abhi ke liye free: duckdns.org par ek naam bana kar server IP do.)
+  d) Python 3.12+ server par: python.org -> Windows installer -> "Add python.exe to PATH" aur
+     "Customize -> Install for all users" TICK karo.
+
+-------------------------------------------------------------------------------
+1) ZIP SERVER PAR
+-------------------------------------------------------------------------------
+  Ye zip RDP se server par copy karo -> unzip ->  C:\RECTROFIT_Cloud_Server\   (yahi folder rahe; space wala path na ho to behtar)
+
+-------------------------------------------------------------------------------
+2) SETUP (sirf ek baar)
+-------------------------------------------------------------------------------
+  1_SETUP_SERVER.bat par double-click (administrator ki permission maangega -> Yes)
+    -> domain likho (cloud.<company>.com) -> email (certificate notice ke liye, chhod bhi sakte ho)
+  Ye khud karta hai:
+    - Caddy download (caddyserver.com) + HTTPS config
+    - Task Scheduler: "RECTROFIT Portal" + "RECTROFIT HTTPS" = server ON hote hi khud chalu (koi login na ho tab bhi),
+      band ho jaaye to 10 s me khud dobara; "RECTROFIT Backup" = roz 02:30 database backup (aakhri 30)
+    - Windows Firewall: 80 + 443 khule
+  Aakhir me "HTTPS: https://<domain> works" aana chahiye. Na aaye: 3_STATUS.bat dekho (logs\caddy.log me wajah).
+
+-------------------------------------------------------------------------------
+3) PURANA DATA (office PC wala portal) LAAO  — ZAROORI
+-------------------------------------------------------------------------------
+  Bina data ke naye portal par saare board "Wrong board key" denge (board ki key purane database me hai).
+  Server par PEHLE koi login / super admin MAT banao.
+    a) OFFICE PC par:  RECTROFIT_Cloud\EXPORT_DATA_FOR_SERVER.bat  -> Desktop par  RECTROFIT_DATA_<time>.zip
+    b) Usi waqt office PC ka portal band karo (cmd window "RECTROFIT Cloud ... server LAN" close) —
+       taaki baad me wahan koi badlav na ho jo server par na pahunche.
+    c) Zip server par copy -> 4_IMPORT_DATA.bat par DRAG karo -> "Imported ..." aayega.
+    d) Zip ko DELETE karo (dono jagah) — isme saara gupt data hai (password hash, factory key, board key hash).
+  Ab https://<domain> par wahi login ID / password se login.
+
+-------------------------------------------------------------------------------
+4) BOARDS KO NAYA PATA (har board, ek baar)
+-------------------------------------------------------------------------------
+  Security ke liye board ka Portal URL portal se nahi badalta — sirf Studio se (machine ke LAN par):
+    Studio -> board connect -> Cloud -> Portal URL =  https://<domain>   -> Save
+  Board 15–30 s me naye portal par green. Tab tak machine normal chalti hai (count board me safe, cloud queue).
+  STUDIO bhi: Studio ke Cloud / Factory tab me Portal URL = https://<domain> (factory key wahi rahegi).
+  NAYE BOARD (factory): FACTORY firmware ka default abhi http://192.168.1.33:8800 hai ->
+    Studio -> Factory Test Firmware tab -> "Portal URL" = https://<domain> -> Set on board  (ya F1.9 me default badalwa lo).
+  Factory PC par internet chahiye (board seedha server se baat karega).
+
+-------------------------------------------------------------------------------
+5) SERVER PAR KYA NAHI HOGA (jaan-boojh kar, security)
+-------------------------------------------------------------------------------
+  - Firmware SIGNING KEY (RECTROFIT\_FW_SIGN_KEY) server par KABHI nahi. Isliye server par:
+      * engineer ki .bin "Approve = portal khud sign" nahi hoga, aur .ino compile bhi nahi (arduino-cli office PC par hai).
+      * Naya firmware: office PC par SIGN_FIRMWARE.bat se sign -> Firmware tab me .bin + .rfsig upload (pehle jaisa).
+  - TSC label ka "seedha print" server ke printer par hota hai -> server par printer nahi, to label
+    browser ke print dialog se (Margins: None, Scale 100 %, headers off) office PC ke TSC par.
+
+-------------------------------------------------------------------------------
+6) ROZ KA KAAM
+-------------------------------------------------------------------------------
+  3_STATUS.bat   — sab chal raha hai? (tasks, ports, HTTPS, aakhri backup, log)
+  2_STOP.bat / 2_START.bat — band / chalu
+  5_BACKUP_NOW.bat — abhi backup.  backups\ folder ko hafte me ek baar server se BAHAR bhi copy karo.
+  UPDATE (naya portal version): naya zip -> 2_STOP.bat -> sirf portal\ folder badlo (data\ ko haath nahi) -> 2_START.bat -> browser F5.
+
+-------------------------------------------------------------------------------
+7) SECURITY
+-------------------------------------------------------------------------------
+  - Super admin ka password lamba + alag. RDP ka password bhi strong; Windows Update ON.
+  - _FW_SIGN_KEY sirf office PC + pen drive par. fw_pubkey.txt (public) server par theek hai.
+  - Port 8800 bahar kabhi mat kholo (portal sirf 127.0.0.1 par sunta hai; bahar sirf 443).
+
+Folder:
+  portal\        portal ka code (server.py, web\ ...)
+  data\          database + firmware files (BACKUP isi ka hota hai)
+  caddy\         caddy.exe, Caddyfile, certificate (caddy\data)
+  logs\          portal.log, caddy.log, backup.log
+  backups\       roz ka backup

@@ -1,0 +1,4 @@
+pywebview>=5.0
+pyserial>=3.5
+esptool>=4.7
+requests>=2.31

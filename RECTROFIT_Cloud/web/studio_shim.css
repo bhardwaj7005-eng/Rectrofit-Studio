@@ -1,0 +1,10 @@
+/* RECTROFIT Cloud: Studio ka ui.html portal ke andar (sandbox iframe). PC wale kaam (USB, COM, flash, code, file, reboot, force, count 0) yahan nahi. */
+header,.topbar,nav,footer,#t-dash,#t-flash,#t-ser,#t-ota,#t-code,#t-lib{display:none!important}
+#t-setup>.bar>.radio,#t-live>.bar>.radio{display:none!important}
+#mcFiles,[onclick^="mcReboot"],[onclick^="mcProfSave"],[onclick^="mcProfLoad"],[onclick^="mcInstallFw"],[onclick^="mcIpChk"],[onclick^="mcTestUrl"],
+[onclick^="mcApiQClr"],#mcApiQClr,[onclick^="mcBpwSet"],#mcBpw1,#mcBpw2,[onclick^="mcPartApply"],[onclick^="plcRunStop"],[onclick^="plcCmd"],[onclick^="plcForce"],
+[onclick^="plcSetC"],[onclick^="mcTgFind"],[onclick^="mcAlTest"],[onclick^="mcPlcScan"],[onclick^="mcPlcPcRead"],[onclick^="mcCldReg"],[onclick^="mcCldHello"],
+#mcCldFk,#mcCldFkKeep,[onclick^="mcMntReset"],[onclick^="lvSaveLog"],[onclick^="lvSenClr"],[onclick^="lvCountClr"],[onclick^="lvAct"],[onclick^="lvSave"],
+[onclick^="lvInv"],#mcWpass,#mcTgTok,#mcMlPass,[onclick^="mcLockRead"],[onclick^="mcLockBurn"],label:has(>#mcLockTick){display:none!important}
+.rf-cloud-off{opacity:.55;cursor:not-allowed!important}
+.rf-cloud-note{display:inline-block;background:#1e3a5f;color:#bfdbfe;border:1px solid #2563eb;border-radius:8px;padding:2px 8px;font-size:11px;margin-left:6px}
