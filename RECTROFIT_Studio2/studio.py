@@ -12,7 +12,9 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-APP = "RECTROFIT Studio"; VERSION = "3.6"            # 3.6: board password khud portal se (F1.4 boards, saved factory key) · 3.4: U2.9 USB password (AUTH) · 3.5: U3.0 LAN OTA sirf signed (.rfsig saath / PC key se sign)
+APP = "RECTROFIT Studio"; VERSION = "3.7"            # 3.7: cloud portal (Render) built-in default — engineer ko URL daalna nahi padta · 3.6:
+DEFAULT_PORTAL = "https://rectrofit-cloud.onrender.com"   # 3.7: company cloud portal (Render)
+LEGACY_PORTAL = "http://192.168.1.33:8800"                 # purana office LAN portal — saved ho to bhi cloud portal use hota hai board password khud portal se (F1.4 boards, saved factory key) · 3.4: U2.9 USB password (AUTH) · 3.5: U3.0 LAN OTA sirf signed (.rfsig saath / PC key se sign)
 HERE = os.path.dirname(os.path.abspath(sys.argv[0] if getattr(sys, "frozen", False) else __file__))
 RES  = getattr(sys, "_MEIPASS", HERE)                       # pyinstaller: bundled ui.html
 MC_DIR = os.path.join(HERE, "machines")                     # har machine ki ek setup file: machines\<ID>.json
@@ -1788,7 +1790,7 @@ class Api:
         if not serial: return {"ok": False, "err": "this board is not linked to the portal (no serial)"}
         if not re.match(r"^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$", mac): return {"ok": False, "err": "board Ethernet MAC not found"}
         url = ""
-        for u in (self._cfg.get("cld_url", ""), c.get("cldurl", "")):       # Studio ka portal, warna jo board ke paas hai
+        for u in (self._portal(), c.get("cldurl", "")):       # Studio ka portal, warna jo board ke paas hai
             u = self._cld_url(u)
             if u and not self._cld_local(u): url = u; break
             if u and not url: url = u
@@ -1807,7 +1809,11 @@ class Api:
         return {"ok": True, "serial": serial, "pw": pw}
     def cld_saved(self):
         """Studio me yaad rakha portal URL + factory key hai ya nahi (key khud kabhi UI ko nahi)"""
-        return {"url": self._cfg.get("cld_url", ""), "fkey": bool(self._cfg.get("cld_fkey"))}
+        return {"url": self._portal(), "fkey": bool(self._cfg.get("cld_fkey")), "default": DEFAULT_PORTAL}
+    def _portal(self):
+        """3.7: Studio ka portal — saved URL, warna (khaali / purana LAN) = cloud portal DEFAULT_PORTAL"""
+        u = self._cld_url(self._cfg.get("cld_url", ""))
+        return DEFAULT_PORTAL if (not u or u == LEGACY_PORTAL) else u
     @staticmethod
     def _cld_url(u):
         u = re.sub(r"\s+", "", str(u or "")).rstrip("/")
@@ -1823,8 +1829,8 @@ class Api:
         """Board ko portal par register: board ka MAC -> portal /api/dev/register (factory key) -> serial + board key -> board par (cldser / cldkey / cldurl / cldon).
         Wahi board dobara = wahi serial, nayi key. Board key sirf board par jaati hai — Studio / UI / file me kabhi nahi."""
         if requests is None: return {"ok": False, "err": "requests module is not installed"}
-        url = self._cld_url(url)
-        if not url: return {"ok": False, "err": "Invalid portal URL — e.g. http://192.168.1.33:8800 (on a VPS: https://…)"}
+        url = self._cld_url(url) if str(url or "").strip() else self._portal()       # 3.7: khaali = cloud portal
+        if not url: return {"ok": False, "err": "Invalid portal URL — e.g. " + DEFAULT_PORTAL}
         if self._cld_local(url): return {"ok": False, "err": "127.0.0.1 / localhost will not work for the board (the board would look for itself). Enter the LAN IP of the portal PC, e.g. http://192.168.1.33:8800 — start the portal with START_PORTAL_LAN.bat."}
         fkey = re.sub(r"\s+", "", str(fkey or "")) or self._cfg.get("cld_fkey", "")
         if not fkey: return {"ok": False, "err": "Enter the factory key — you get it in the portal as super admin → 'Factory / Serial' tab"}

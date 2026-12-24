@@ -242,7 +242,7 @@ header{flex-wrap:wrap;row-gap:6px}nav{flex-wrap:wrap}nav button{padding:7px 10px
   </div>
   <div class="cfg" style="grid-column:1/-1" id="mcCldCard" onchange="mcCldPaint()"><h4>11 · ☁ RECTROFIT Cloud — connect to portal + warranty START permit (U2.6)</h4>
    <div class="fr"><label><input type="checkbox" data-k="cldon"> <b>Connect to portal</b> (live data every 15 s · changes approved by super admin · warranty)</label></div>
-   <div class="fr"><label>Portal URL <input data-k="cldurl" style="width:300px" placeholder="http://192.168.1.33:8800  (VPS: https://…)" spellcheck="false"></label><span class="small" id="mcCldSer">—</span></div>
+   <div class="fr"><label>Portal URL <input data-k="cldurl" style="width:300px" placeholder="https://rectrofit-cloud.onrender.com  (default)" spellcheck="false"></label><span class="small" id="mcCldSer">—</span></div>
    <div class="fr" style="border-top:1px dashed var(--line);padding-top:6px"><b>First time (register):</b><label>Factory key <input id="mcCldFk" type="password" autocomplete="off" spellcheck="false" style="width:230px" placeholder="portal → Factory / Serial tab"></label><label class="small"><input type="checkbox" id="mcCldFkKeep"> remember on this PC</label>
     <button class="b ok" style="padding:3px 12px" onclick="mcCldReg()" title="Board MAC to portal → serial + board key → saved directly on the board (the key is never shown)">☁ Register on Cloud (get serial)</button></div>
    <div class="fr" style="border-top:1px dashed var(--line);padding-top:6px"><label>START permit <select data-k="clddo" data-n="1" id="mcCldDo"><option value="0">— none (alarm only) —</option><option value="1">DO1</option><option value="2">DO2</option><option value="3">DO3</option><option value="4">DO4</option><option value="5">DO5</option><option value="6">DO6</option><option value="7">DO7</option><option value="8">DO8</option></select></label>
@@ -294,8 +294,8 @@ header{flex-wrap:wrap;row-gap:6px}nav{flex-wrap:wrap}nav button{padding:7px 10px
    <button class="b" onclick="facStatus()" title="Ask the board for STATUS over USB — the self-test result is shown here">📋 Read self-test (USB)</button>
    <label class="small" title="For the DI hand test: touch each DI to COM and watch"><input type="checkbox" id="facAuto" onchange="facAutoSet()"> every 4 s</label>
    <button class="b g" onclick="facCmd('CHUP')" title="Mute the fault buzzer until the next restart (the fault still shows on LED / portal)">🔇 Mute buzzer</button></div>
-  <div class="bar" style="margin:0"><span class="small">Portal URL (the board asks for approval here)</span><input id="facUrl" style="width:250px" placeholder="http://192.168.1.33:8800"><button class="b g" onclick="facSetUrl()">Set on board</button>
-   <span class="small">Firmware default is 192.168.1.33:8800 — change only if the portal address changes.</span></div>
+  <div class="bar" style="margin:0"><span class="small">Portal URL (the board asks for approval here)</span><input id="facUrl" style="width:250px" value="https://rectrofit-cloud.onrender.com" placeholder="https://rectrofit-cloud.onrender.com"><button class="b g" onclick="facSetUrl()">Set on board</button>
+   <span class="small">Factory firmware F1.8 still looks for the old LAN portal (192.168.1.33:8800) — press <b>Set on board</b> once so a new board uses the cloud portal.</span></div>
  </div>
  <div class="card" id="facRes" style="margin-bottom:8px"><div class="small" style="line-height:1.6">
   <b>How to:</b> 1) Connect the new board over USB → choose the <b>Port</b> above (Board 1). 2) <b>🏭 Flash Factory firmware</b>. 3) Plug in the LAN cable — after 12 s the self-test shows here automatically (or <b>📋 Read self-test</b>).
@@ -505,7 +505,7 @@ function facAutoSet(){clearInterval(facT);facT=null;if(!$('facAuto').checked)ret
 function facCmd(c,okMsg){if(!api||!api.factory_serial)return;var p=$('port').value;if(!p)return toast('Choose the Port above');
  api.factory_serial(p,c).then(function(r){if(!r||!r.ok)return toast(r&&r.err||'No reply from the board');var L=(r.lines||[]).filter(function(x){return x.trim()});
   logTo('facLog','> '+c,'info');L.forEach(function(x){logTo('facLog',x,'')});toast(okMsg||(L.length?L[L.length-1]:'Sent — no reply from the board (is factory firmware installed?)'))})}
-function facSetUrl(){var v=$('facUrl').value.trim().replace(/\/+$/,'');if(!/^https?:\/\/[A-Za-z0-9.\-]+(:\d{1,5})?$/.test(v))return toast('Enter the URL like this: http://192.168.1.33:8800');
+function facSetUrl(){var v=$('facUrl').value.trim().replace(/\/+$/,'');if(!/^https?:\/\/[A-Za-z0-9.\-]+(:\d{1,5})?$/.test(v))return toast('Enter the URL like this: https://rectrofit-cloud.onrender.com');
  if(!confirm('Change the board portal URL?\n\n'+v+'\n\nThe board will remember it and ask this portal for approval.'))return;facCmd('URL '+v,'Portal URL set on board: '+v)}
 function facPaint(r){var o=$('facRes');if(!r||!r.ok){o.innerHTML='<div class="warn">'+esc(r&&r.err||'No reply from the board')+'</div>';return}
  var L=r.lines||[],h={},T=[],SW={dhyan:'WARN',info:'INFO'};   // parses F1.1 (old) and F1.2 (English) output formats
@@ -654,19 +654,19 @@ function mcTgAdd(id){var el=document.querySelector('#t-setup [data-k=tgchat]'),a
 // ---- U2.6: RECTROFIT Cloud (portal) + warranty START permit ----
 var cldSaved=null;
 function mcCldInit(){if(!api||!api.cld_saved||cldSaved)return;api.cld_saved().then(function(s){cldSaved=s||{};$('mcCldFkKeep').checked=!!cldSaved.fkey;
-  $('mcCldFk').placeholder=cldSaved.fkey?'remembered (type a new one to change)':'portal → Factory / Serial tab';var u=document.querySelector('#t-setup [data-k=cldurl]');if(u&&cldSaved.url)u.placeholder=cldSaved.url+'  (last used — leave empty to use it)'})}
-function mcCldUrl(){var u=((document.querySelector('#t-setup [data-k=cldurl]')||{}).value||'').trim();return u||(cldSaved&&cldSaved.url)||''}
+  $('mcCldFk').placeholder=cldSaved.fkey?'remembered (type a new one to change)':'portal → Factory / Serial tab';var u=document.querySelector('#t-setup [data-k=cldurl]');if(u&&cldSaved.url)u.placeholder=cldSaved.url+'  (leave empty to use it)'})}
+var DEF_PORTAL='https://rectrofit-cloud.onrender.com';   // 3.7: cloud portal (Render) default
+function mcCldUrl(){var u=((document.querySelector('#t-setup [data-k=cldurl]')||{}).value||'').trim();return u||(cldSaved&&cldSaved.url)||DEF_PORTAL}
 function mcCldPaint(){if(!$('mcCldCard'))return;mcCldInit();var o=mcOrig&&mcOrigFor===mcWho()?mcOrig:null,u=o&&fwGe(o.fw,2,6),m=[];
  $('mcCldSer').innerHTML=!o?'':!u?'<span class="warn">board has '+esc(o.fw||'old firmware')+' — needs U2.6</span>':o.cldser?'Serial <b style="font-family:monospace">'+esc(o.cldser)+'</b> '+(+o.cldset?'✔ key on board':'<span class="warn">no key — press register</span>'):'<span class="warn">not registered yet (no serial)</span>';
  var d=+$('mcCldDo').value,oc=+((document.querySelector('#t-setup [data-k=outch]')||{}).value||0),on=$('mcCldCard').querySelector('[data-k=cldon]').checked,url=(document.querySelector('#t-setup [data-k=cldurl]')||{}).value||'';
  if(d&&d===oc)m.push(['e','START permit DO'+d+' is also the RUNNING lamp DO (card 1) — choose another DO']);
- if(on&&!url.trim())m.push(['e','"Connect to portal" is ticked but the Portal URL is empty']);
- if(cldLocal(url))m.push(['e','127.0.0.1 / localhost does not work for the board (the board would look for itself) — enter the LAN IP of the portal PC, e.g. http://192.168.1.33:8800']);
+ if(on&&!url.trim())m.push(['w','Portal URL empty — on save the board gets the cloud portal: '+(mcCldUrl()||DEF_PORTAL)]);
+ if(cldLocal(url))m.push(['e','127.0.0.1 / localhost does not work for the board (the board would look for itself) — enter the portal address, e.g. '+DEF_PORTAL]);
  if(d&&!on)m.push(['w','Permit DO is set but the board is not connected to the portal — warranty status comes only from the portal (the last known date stays on the board)']);
  var lk=mcLastLive&&mcLastLive.cld&&+mcLastLive.cld.lock;if(lk)m.push(['w','The board is in warranty LOCK now — permit DO / inverted / serial cannot be changed now']);
  $('mcCldMsg').innerHTML=m.map(function(x){return'<div class="'+(x[0]==='e'?'e':'w')+'">'+esc(x[1])+'</div>'}).join('')}
 function mcCldErr(){var d=+$('mcCldDo').value,oc=+((document.querySelector('#t-setup [data-k=outch]')||{}).value||0);if(d&&d===oc)return'Card 11: START permit DO'+d+' is the RUNNING lamp DO — choose another DO';
- if(mc&&+mc.cldon&&!String(mc.cldurl||'').trim())return'Card 11: enter the Portal URL (or untick "Connect to portal")';
  if(mc&&cldLocal(mc.cldurl))return'Card 11: 127.0.0.1 / localhost does not work for the board — enter the LAN IP of the portal PC';return''}
 function cldLocal(u){var h=String(u||'').trim().replace(/^https?:\/\//i,'').split('/')[0].split(':')[0].toLowerCase();return h==='localhost'||h==='0.0.0.0'||/^127\./.test(h)}
 function mcCldLive(d){var e=$('mcCldLive');if(!e)return;if(!d){e.textContent='— (Live)';return}var c=d.cld;if(!c){e.innerHTML='<span style="color:#9aa4b2">board does not have U2.6 (cloud)</span>';return}
@@ -676,7 +676,7 @@ function mcCldLive(d){var e=$('mcCldLive');if(!e)return;if(!d){e.textContent='�
  e.innerHTML='<span style="color:'+(+c.lock||!ok?'#f87171':(c.days!=null&&c.days<=30?'#fbbf24':'#34d399'))+'">'+esc(t)+'</span>'}
 function mcCldHello(){if(!api)return;api.cld_status(mcT(),$('ip').value.trim(),$('port').value,$('sbaud').value,true).then(function(r){if(!r.ok)return toast('✖ '+r.err);toast(r.cld&&/^OK/.test(r.cld.st||'')?'☁ Portal replied: '+r.cld.st:'☁ '+(r.cld?r.cld.st:''));setTimeout(mcLiveTick,300)})}
 function mcCldReg(){if(!api)return;var url=mcCldUrl(),fk=$('mcCldFk').value.replace(/\s+/g,''),keep=$('mcCldFkKeep').checked;
- if(!url)return toast('Enter the Portal URL first (e.g. http://192.168.1.33:8800)');if(cldLocal(url))return toast('127.0.0.1 / localhost does not work for the board — enter the LAN IP of the portal PC');if(!fk&&!(cldSaved&&cldSaved.fkey))return toast('Enter the factory key — portal (super admin) → Factory / Serial tab');
+ if(!url)return toast('Enter the Portal URL first (e.g. '+DEF_PORTAL+')');if(cldLocal(url))return toast('127.0.0.1 / localhost does not work for the board — enter the LAN IP of the portal PC');if(!fk&&!(cldSaved&&cldSaved.fkey))return toast('Enter the factory key — portal (super admin) → Factory / Serial tab');
  if(mcOrig&&mcOrigFor===mcWho()&&!fwGe(mcOrig.fw,2,6))return toast('Board has '+(mcOrig.fw||'old firmware')+' — cloud needs U2.6. First "⬆ Install Universal firmware"');
  if(!confirm('Register this board ('+(mcT()==='usb'?'USB':$('ip').value.trim())+') on portal '+url+'?\n\nThe portal gives a serial; the board key is saved directly on the board. If the board is already known: same serial, new key.'))return;
  mcMsg('☁ Getting a serial from the portal…','');
@@ -837,6 +837,7 @@ function mcFileLoad(id){if(!id)return;api.mc_load(id).then(function(o){if(!o||o.
   if(o._ip&&mcT()==='net'&&$('ip').value.trim()!==o._ip){$('ip').value=o._ip;saveCfg()}
   mcMsg('📁 Opened file of '+o.id+' (last save '+(o._saved||'?')+')'+(o._ip?' · Board IP above set to '+o._ip:'')+' — "Save to board" = these settings go to the board, "Read from board" = the current board settings','k')})}
 function mcWrite(){if(!mc)return toast('First "Read from board" (or Preset)');mcCollect();
+ if(+mc.cldon&&!String(mc.cldurl||'').trim()){mc.cldurl=mcCldUrl();var cu=document.querySelector('#t-setup [data-k=cldurl]');if(cu)cu.value=mc.cldurl}   // 3.7: khaali = cloud portal
  if(!mcCheck()&&!confirm('The count logic has errors (red lines). Save anyway?'))return;
  if(!+mc.stsrc&&/localhost|127\.0\.0\.1/i.test(mc.sturl))return toast('localhost will not work in the Status URL — press "Test URL", it puts in the PC LAN IP');
  if(mcOrigFor!==mcWho())mcOrig=null;
