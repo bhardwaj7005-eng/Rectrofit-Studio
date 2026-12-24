@@ -1,12 +1,10 @@
 # Render Blueprint — RECTROFIT Cloud portal (RECTROFIT_Cloud/server.py, Python stdlib only, no pip packages).
-# FREE plan: no persistent disk -> database / firmware files are wiped on every restart or redeploy.
-# For permanent data: add a card in Render, then set plan: starter, RF_DB=/var/data/cloud.db and add:
-#    disk: { name: rectrofit-data, mountPath: /var/data, sizeGB: 1 }
+# Database + firmware files live on the persistent disk (/var/data) — survives restarts / redeploys.
 services:
   - type: web
     name: rectrofit-cloud
     runtime: python
-    plan: free
+    plan: starter
     region: singapore
     rootDir: RECTROFIT_Cloud
     buildCommand: python --version
@@ -21,3 +19,9 @@ services:
         value: "10000"
       - key: RF_SECURE
         value: "1"
+      - key: RF_DB
+        value: /var/data/cloud.db
+    disk:
+      name: rectrofit-data
+      mountPath: /var/data
+      sizeGB: 1
