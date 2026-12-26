@@ -5,7 +5,7 @@
 Start (Render startCommand):   python mongo_persist.py
   1) Start se pehle: MongoDB (GridFS, bucket "rf_files") se cloud.db + data/fw files wapas laata hai.
   2) Phir server.py chalata hai (same env: RF_DB, RF_PORT, ...).
-  3) Har RF_SNAP_SEC (default 10 s): cloud.db ka consistent snapshot (sqlite backup API) — badla ho to MongoDB me.
+  3) Har RF_SNAP_SEC (default 1 s) jaanch: cloud.db / WAL / firmware badle ho to turant consistent snapshot (sqlite backup API) MongoDB me.
      data/fw ki nayi / badli files MongoDB me; local se hati file MongoDB se bhi hatti hai.
   4) SIGTERM (Render deploy / restart / sleep): server band -> aakhri save -> exit.
 
@@ -21,7 +21,8 @@ DATA_DIR = os.path.dirname(DB_PATH)
 FW_DIR = os.path.join(DATA_DIR, "fw")
 URI = os.environ.get("MONGODB_URI", "").strip()
 DB_NAME = os.environ.get("MONGODB_DB", "").strip() or "rectrofit"
-SNAP_SEC = max(3, int(os.environ.get("RF_SNAP_SEC", "10") or 10))
+SNAP_SEC = max(0.5, float(os.environ.get("RF_SNAP_SEC", "1") or 1))   # har itne second check — DB / firmware badla ho tabhi turant save
+FULL_SEC = 60                                                            # kuch na badle to bhi har 60 s ek poori jaanch
 DB_KEY = "db/cloud.db"
 BUCKET = "rf_files"
 
@@ -167,6 +168,23 @@ def sync(st):
             del STATE["fw"][rel]
 
 
+def _sig():
+    """DB + WAL + firmware folder ka chhota fingerprint (size, mtime) — badla = save chahiye"""
+    out = []
+    for s in ("", "-wal"):
+        try:
+            st = os.stat(DB_PATH + s); out.append((s, st.st_size, st.st_mtime_ns))
+        except OSError:
+            out.append((s, -1, -1))
+    for dp, _, fs in os.walk(FW_DIR):
+        for fn in fs:
+            try:
+                st = os.stat(os.path.join(dp, fn)); out.append((os.path.join(dp, fn), st.st_size, st.st_mtime_ns))
+            except OSError:
+                pass
+    return tuple(sorted(out))
+
+
 def connect():
     from pymongo import MongoClient
     last = None
@@ -191,7 +209,7 @@ def main():
     cl = connect()
     st = Store(cl[DB_NAME])
     restore(st)
-    log(f"MongoDB connected (db '{DB_NAME}') — saving every {SNAP_SEC} s")
+    log(f"MongoDB connected (db '{DB_NAME}') — saving on every change (checked every {SNAP_SEC:g} s)")
     proc = subprocess.Popen(cmd, cwd=HERE)
     stop = threading.Event()
 
@@ -199,10 +217,15 @@ def main():
         stop.set()
     signal.signal(signal.SIGTERM, on_stop)
     signal.signal(signal.SIGINT, on_stop)
+    last_sig, last_full = None, 0.0
     while not stop.is_set() and proc.poll() is None:
         stop.wait(SNAP_SEC)
+        sig = _sig()
+        if sig == last_sig and time.time() - last_full < FULL_SEC:
+            continue
         try:
             sync(st)
+            last_sig, last_full = sig, time.time()
         except Exception as e:
             log(f"save failed (will retry): {type(e).__name__}: {str(e)[:160]}")
     if proc.poll() is None:

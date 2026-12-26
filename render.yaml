@@ -1,6 +1,6 @@
 # Render Blueprint — RECTROFIT Cloud portal (frontend + backend in one service: RECTROFIT_Cloud/server.py).
 # Data is kept in MongoDB Atlas: mongo_persist.py restores the database + firmware files from MongoDB at start,
-# saves them every 10 s and once more on shutdown, then runs server.py (server.py unchanged).
+# saves them within ~1 s of every change and once more on shutdown, then runs server.py (server.py unchanged).
 # MONGODB_URI is a secret: set it only in Render -> rectrofit-cloud -> Environment (never in GitHub).
 services:
   - type: web
