@@ -1,7 +1,7 @@
-# Render Blueprint — RECTROFIT Cloud portal (RECTROFIT_Cloud/server.py, Python stdlib only, no pip packages).
-# FREE plan (no card): no persistent disk -> database / firmware files are wiped on every restart or redeploy.
-# For permanent data later: add a card in Render, then set plan: starter, RF_DB=/var/data/cloud.db and add:
-#    disk: { name: rectrofit-data, mountPath: /var/data, sizeGB: 1 }
+# Render Blueprint — RECTROFIT Cloud portal (frontend + backend in one service: RECTROFIT_Cloud/server.py).
+# Data is kept in MongoDB Atlas: mongo_persist.py restores the database + firmware files from MongoDB at start,
+# saves them every 10 s and once more on shutdown, then runs server.py (server.py unchanged).
+# MONGODB_URI is a secret: set it only in Render -> rectrofit-cloud -> Environment (never in GitHub).
 services:
   - type: web
     name: rectrofit-cloud
@@ -9,8 +9,9 @@ services:
     plan: free
     region: singapore
     rootDir: RECTROFIT_Cloud
-    buildCommand: python --version
-    startCommand: python server.py
+    autoDeploy: true
+    buildCommand: pip install -r requirements.txt
+    startCommand: python mongo_persist.py
     healthCheckPath: /api/me
     envVars:
       - key: PYTHON_VERSION
@@ -21,3 +22,7 @@ services:
         value: "10000"
       - key: RF_SECURE
         value: "1"
+      - key: MONGODB_DB
+        value: rectrofit
+      - key: MONGODB_URI
+        sync: false
