@@ -12,7 +12,11 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-APP = "RECTROFIT Studio"; VERSION = "3.7"            # 3.7: cloud portal (Render) built-in default — engineer ko URL daalna nahi padta · 3.6:
+APP = "RECTROFIT Studio"; VERSION = "3.8"            # 3.8: U3.3 board portal se juda — LAN OTA nahi (portal OTA), setting badlav = portal approval, link code bina firmware sign nahi
+LINK_RE = re.compile(rb"RFLINK:([UF]\d{1,2}\.\d{1,2}[A-Za-z0-9._-]{0,8}):(https?://[A-Za-z0-9.\-]{3,80}(?::\d{1,5})?):RFLINK")    # 3.8: U3.3+ portal-link nishaan
+LINK_LOCK = {"cldon", "cldurl", "cldser", "cldkey", "clddo", "cldinv", "bpw"}                       # U3.3 linked: board par band
+LINK_LOCAL = {"pw", "wpass", "wssid", "wifi", "board", "ethip", "ethgw", "ethmask", "apikey", "stkey", "tgtok", "mlpass"}   # site par hi (portal nahi bhejta)
+# 3.7 note:            # 3.7: cloud portal (Render) built-in default — engineer ko URL daalna nahi padta · 3.6:
 DEFAULT_PORTAL = "https://rectrofit-cloud.onrender.com"   # 3.7: company cloud portal (Render)
 LEGACY_PORTAL = "http://192.168.1.33:8800"                 # purana office LAN portal — saved ho to bhi cloud portal use hota hai board password khud portal se (F1.4 boards, saved factory key) · 3.4: U2.9 USB password (AUTH) · 3.5: U3.0 LAN OTA sirf signed (.rfsig saath / PC key se sign)
 HERE = os.path.dirname(os.path.abspath(sys.argv[0] if getattr(sys, "frozen", False) else __file__))
@@ -766,6 +770,8 @@ class Api:
         except OSError as e: return None, "", str(e)
         try: ver = rfsig.fw_ver(b)
         except ValueError as e: return None, "", str(e)
+        if ver.startswith("U") and self._fw_ge(ver, 3, 3) and not any(m.group(1).decode() == ver for m in LINK_RE.finditer(b)):    # 3.8
+            return None, ver, "the portal-link code was removed from this firmware (no RFLINK mark) — U3.3+ must stay linked to the company portal, so it is not signed / not sent"
         sp = fw + ".rfsig"; bad = ""
         if os.path.exists(sp):
             try:
@@ -810,6 +816,11 @@ class Api:
                 if not chk["ok"]:
                     self._log("ota", "✖ " + chk["msg"], "err"); self._log("ota", "Upload not done. (The PC must be able to reach the board first.)", ""); return
                 self._log("ota", "✔ " + chk["msg"] + (f" · PC {chk['via']}" if chk.get("via") else ""), "ok")
+                try: lk = int((requests.get(f"http://{ip}/api/config", timeout=5).json() or {}).get("cldlink") or 0)      # 3.8: U3.3 board portal se juda?
+                except Exception: lk = 0
+                if lk:
+                    self._log("ota", "✖ This board is linked to the company portal (U3.3+) — new firmware goes ONLY through portal OTA, with approval "
+                                     "(portal → machine page → OTA, or Firmware tab → Send to machines). Nothing was sent; the board keeps its current firmware.", "err"); return
                 old = chk
                 # 3.5: U3.0+ board LAN par sirf SIGNED Universal U3.0+ leta hai -> upload se pehle hi saaf bata do
                 bfw = chk.get("fw") or ""; b3 = self._fw_ge(bfw, 3, 0)
@@ -838,6 +849,8 @@ class Api:
                         with open(fw, "rb") as f:
                             r = requests.post(f"http://{ip}/update", params=prm, files={"update": (os.path.basename(fw), f, "application/octet-stream")}, timeout=(8, 300), headers={"Connection": "close"})
                         txt = r.text.strip()[:240]
+                        if r.status_code == 403 and "portal" in txt.lower():      # 3.8: U3.3 board portal se juda
+                            self._log("ota", f"HTTP 403: {txt} — use portal OTA (with approval). Nothing was installed.", "err"); refused = True; break
                         if r.status_code == 403:      # 3.5: U3.0 board ne signature / version ki wajah se mana kiya (password sahi tha)
                             self._log("ota", f"HTTP 403: {txt} — the board refused this firmware (signature / version). Nothing was installed; the board keeps running its current firmware.", "err"); refused = True; break
                         if r.status_code in (401, 429) or "password" in txt.lower():
@@ -1063,7 +1076,11 @@ class Api:
                 js = self._usb_cmd_wait("CFGGET", "_usb_cfg", 4)
                 reboot = any(k in kv for k in ("id", "name", "board", "wifi", "ethip", "ethgw", "ethmask"))
                 c = json.loads(js) if js else None
-                return {"ok": bool(js), "n": len(kv), "reboot": reboot, "cfg": c, "err": "" if js else "Board did not reply after saving (see the Terminal tab)",
+                ap, lkd, n = 0, [], len(kv)
+                if c and int(c.get("cldlink") or 0):            # 3.8: U3.3 board portal se juda — board ne badlav portal approval ko bheja
+                    lkd = [k for k in kv if k.lower() in LINK_LOCK]; ap = len([k for k in kv if k.lower() not in LINK_LOCK and k.lower() not in LINK_LOCAL])
+                    n = len(kv) - ap - len(lkd); reboot = reboot and any(k in kv for k in ("board", "wifi", "ethip", "ethgw", "ethmask"))
+                return {"ok": bool(js), "n": n, "approval": ap, "locked": lkd, "reboot": reboot, "cfg": c, "err": "" if js else "Board did not reply after saving (see the Terminal tab)",
                         "file": self.mc_store(c, "", "usb", old_id) if c else ""}
             ip = (ip or "").strip()
             if not ip: return {"ok": False, "err": NO_IP_MSG}
@@ -1838,6 +1855,9 @@ class Api:
         if not r.get("ok"): return {"ok": False, "err": r.get("err") or "Board not found"}
         c = r.get("cfg") or {}; fw = c.get("fw") or ""
         if not self._fw_ge(fw, 2, 6): return {"ok": False, "err": f"The board has {fw or 'old firmware'} — the cloud needs U2.6. First press '⬆ Install Universal firmware'."}
+        if int(c.get("cldlink") or 0):                         # 3.8: U3.3 — link sirf portal se (yahan nayi key = board le nahi sakta = link toot jaata)
+            return {"ok": False, "err": f"This board is already linked to the company portal (serial {c.get('cldser') or '?'}) — the link cannot be changed from Studio. "
+                                        "If the portal no longer knows this board, it opens again by itself after the portal refuses it 3 times (about 1 min)."}
         mac = c.get("emac") or ""
         if not re.match(r"^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$", mac): return {"ok": False, "err": "Board Ethernet MAC not found"}
         w = self.mc_write(target, ip, pw, {"cldurl": url}, port, baud)      # pehle board ka password / URL — portal nayi key tabhi banaye jab board lene ko taiyaar ho

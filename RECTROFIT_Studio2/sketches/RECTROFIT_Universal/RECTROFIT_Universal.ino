@@ -66,8 +66,25 @@
             with an error (apiSt 3). Dashboard: "Portal" and the API push (its label, e.g. "EKC API") shown separately -
             no more "Cloud: FAIL" for the EKC push. JSON: apiSt 0 off, 1 OK, 2 not reachable, 3 server error,
             4 waiting for network, 5 queue full; apiNext = s to the next try.
+    * U3.2: LAN WATCHDOG. The W5500 sometimes freezes: link + IP look fine but the board receives nothing (portal / API "-1",
+            no ping, dashboard does not open) - before only a restart / cable re-plug fixed it. Now a separate task (netTask):
+            no reply from the LAN for 60 s -> asks the gateway (ping + TCP 80) and the portal / status URL hosts (TCP). Any reply
+            = LAN OK. All silent = restarts the Ethernet chip itself (ETH.end + begin, same static IP) - counting / DO / rules
+            never stop. Still silent after 60 s = once more. Still = board restart ONLY when the machine is not RUNNING and no
+            cycle is open (cloud OTA rule, counts saved first). Never acts if the LAN never answered this boot (empty LAN /
+            gateway without ping) or the cable is out. Log + portal hello "nrst" = how often this boot. ETH IP / MAC are read
+            from a cache (only the ETH event writes it), so no task touches the old netif during the restart.
+            USB: NET (state) | NET RESET, NET SIM (AUTH; test).
         Alarms: sensor atka · sensor mara · cycle lamba · lagatar adhoore · operator call · rule alarm
         LINE B: ek board par doosra sequence + alag count
+    * U3.3: ALWAYS LINKED TO THE PORTAL. A registered board (serial + key) stays connected to the company portal whatever
+            happens locally: cloud on is forced, the link settings (cldon / cldurl / cldser / cldkey / START permit DO) and the
+            board password cannot be changed from Studio / USB / the board page, and any other local settings change is NOT
+            applied but sent to the portal as a change request - it is applied only after approval (Approvals tab). Web / LAN
+            firmware upload is refused - new firmware only through portal OTA (approval + our signature). Empty or old office
+            LAN portal URL (192.168.1.33:8800) = https://rectrofit-cloud.onrender.com. Network / secret settings (LAN IP, WiFi,
+            API key, Telegram / mail) stay local (the portal never sends them). If the portal answers 'invalid board key' 3x
+            in a row (board unknown there), local link settings open again so Studio can register it once more.
     * U2.1 (PLC jaisa rules table):
         24 rules · memory bit M0..M15 · counter C0..C7 (power cut ke baad bhi) · DI edge (dabte / chhodte hi) · DO ka haal ·
           pehla scan · DO / M toggle.  Timer = "itni der" (TON) / off-delay (TOF) / pulse (TP) -> M bit me bhi.
@@ -96,6 +113,7 @@
 #include "lwip/dns.h"
 #include <WiFi.h>
 #include <NetworkClientSecure.h>
+#include "esp_random.h"            // U3.3: change-request id
 #include <HTTPClient.h>
 #include <WebServer.h>
 #include <ESPmDNS.h>
@@ -118,15 +136,25 @@
 #include "mbedtls/ecdsa.h"
 #include "mbedtls/ecp.h"
 #include "esp_ota_ops.h"
+#include "esp_timer.h"
+#include "ping/ping_sock.h"       // U3.2: LAN watchdog (gateway ping)
+#include <lwip/sockets.h>         // U3.2: TCP jawab jaanch
+#include <fcntl.h>
+#include <errno.h>
 #include "dashboard_gz.h"
 #include "fw_pubkey.h"        // U2.7: cloud OTA signature ki public key (tools/fwsign.py keygen)
 #if !defined(ARDUINO_USB_CDC_ON_BOOT) || (ARDUINO_USB_CDC_ON_BOOT == 0)
 #warning "Tools -> USB CDC On Boot: set to Enabled, otherwise Serial Monitor shows nothing"
 #endif
 
-#define FW_VERSION "U3.1"
+#define FW_VERSION "U3.3"
+// U3.3: hamesha portal se juda. Registered board (serial + key) ka link board par nahi badalta; local badlav = portal approval.
+#define CLD_DEFAULT_URL "https://rectrofit-cloud.onrender.com"   // company portal (Render)
+#define CLD_LEGACY_URL  "http://192.168.1.33:8800"                // purana office LAN portal -> apne aap Render
 // sign tool (fwsign.py) .bin me ye tag dhoondh kar version padhta hai - bina tag ke .bin sign nahi hoti
 __attribute__((used)) const char FW_TAG[] = "RFFW:" FW_VERSION ":RFFW";
+// U3.3: portal-link nishaan — portal / Studio sirf wahi firmware lete hain jisme ye ho (link code hataya = upload mana)
+__attribute__((used)) const char RF_LINK_TAG[] = "RFLINK:" FW_VERSION ":" CLD_DEFAULT_URL ":RFLINK";
 
 // ==================== BOARD PIN MAP (Waveshare, fixed) ====================
 #define DI1_PIN   4
@@ -363,6 +391,10 @@ UCfg        cfg;
 SemaphoreHandle_t cfgMux = nullptr; // apiTask (core 0) aur loop ke beech config Strings
 String      hostStr = "rectrofit", apStr = "RECTROFIT";
 static bool eth_connected = false;
+// U3.2: LAN ki jaankari ka cache — sirf ETH event (GOT_IP / STOP) likhta hai. Baaki code (loop, handlers, tasks) yahi padhta hai,
+// ETH object nahi: LAN watchdog Ethernet chip dobara chalu kare (ETH.end + begin) tab koi doosra task purana netif na chhuye.
+IPAddress ethIpC, ethGwC, ethMaskC;
+String    ethMacC;
 
 String operatorName = "Guest";
 String wifiSsid = "", wifiPass = "";
@@ -546,6 +578,11 @@ char              cldSt[80] = "off";                   // haal (cldTask likhta h
 char              cldMid[24] = "", cldMname[44] = "", cldLastT[12] = "--:--:--";
 volatile uint32_t cldOkN = 0, cldFailN = 0, cldChgN = 0;
 volatile int      cldHttp = 0;
+// U3.3: local (Studio LAN / USB / board page) badlav jab board portal se juda hai -> portal approval ke liye (cfgMux ke andar)
+String            cldReqKv;                              // JSON object ka andar: "k":"v","k2":"v2"
+volatile uint32_t cldReqId = 0;                          // 0 = kuch nahi bhejna; portal ka "req_ok" isi id se saaf karta hai
+volatile uint8_t  cld401Run = 0;                         // lagatar "invalid board key" (portal board ko nahi pehchanta)
+bool cldLinked();                                        // U3.3 (neeche, cldDeny ke paas)
 volatile unsigned long cldLastOkMs = 0;
 portMUX_TYPE      cldMux = portMUX_INITIALIZER_UNLOCKED; // cldSt / cldMid / cldMname
 // U2.7: cloud Studio (live) + cloud OTA
@@ -959,6 +996,9 @@ void cfgLoad() {
   cfg.cldOn = p.getBool("cldon", cfg.cldOn); cfg.cldUrl = pGetS(p, "cldurl", cfg.cldUrl); cfg.cldSer = pGetS(p, "cldser", cfg.cldSer);
   cfg.cldKey = pGetS(p, "cldkey", cfg.cldKey); cfg.cldDo = p.getUChar("clddo", cfg.cldDo); cfg.cldInv = p.getBool("cldinv", cfg.cldInv);
   if (cfg.cldDo > 8) cfg.cldDo = 0;
+  // U3.3: registered = hamesha portal se juda; khaali / purana office LAN URL = Render
+  if (cfg.cldUrl == CLD_LEGACY_URL) cfg.cldUrl = CLD_DEFAULT_URL;
+  if (cfg.cldSer.length() && cfg.cldKey.length()) { cfg.cldOn = true; if (cfg.cldUrl.length() < 10) cfg.cldUrl = CLD_DEFAULT_URL; }
   // sanity
   if (cfg.nStep < 1 || cfg.nStep > NSTEP) cfg.nStep = 3;
   for (int s = 0; s < NSTEP; s++) cfg.st[s].pat = cleanPat(cfg.st[s].pat);
@@ -1136,7 +1176,7 @@ void usbAuthOpen(const char *why) {
 // USB par badlav wale command (padhna khula rehta hai, LAN jaisa)
 bool usbNeedsAuth(const String &up) {
   static const char *const W[] = {"CFGSET ", "CFGSAVE", "SHIFTS ", "SHIFTRESET", "ETHCFG", "RESET", "PLC ", "REBOOT",
-                                  "MNT RESET", "APIQ CLR", "ALERT TEST", "ALERT CLR", "EFUSE LOCK"};
+                                  "MNT RESET", "APIQ CLR", "ALERT TEST", "ALERT CLR", "EFUSE LOCK", "NET RESET", "NET SIM"};
   for (const char *w : W) if (up.startsWith(w)) return true;
   return false;
 }
@@ -1279,7 +1319,7 @@ int cfgSet(String k, String v) {
   // ---- U2.5: PLC link (Modbus) ----
   if (k == "mbmode")  { int m = v.toInt(); if (m < 0 || m > 2) return 3; cfg.mbMode = m; return 1; }
   if (k == "mbip")    { v.replace(" ", ""); if (!v.length()) { cfg.mbIp = ""; return 1; } IPAddress t; if (!t.fromString(v) || (uint32_t)t == 0 || (uint32_t)t == 0xFFFFFFFFUL) return 3;
-                        if (t.toString() == preferences.getString("ethIp", "") || (eth_connected && t == ETH.localIP())) return 3;   // PLC IP = board IP: takraav
+                        if (t.toString() == preferences.getString("ethIp", "") || (eth_connected && t == ethIpC)) return 3;   // PLC IP = board IP: takraav
                         cfg.mbIp = t.toString(); return 1; }
   if (k == "mbport")  { long p = v.toInt(); if (p < 1 || p > 65535) return 3; cfg.mbPort = p; return 1; }
   if (k == "mbuid")   { long u = v.toInt(); if (u < 0 || u > 255) return 3; cfg.mbUid = u; return 1; }
@@ -1403,9 +1443,9 @@ String cfgJson() {
   j += ",\"mbbaud\":" + String(cfg.mbBaud) + ",\"mbfmt\":" + String(cfg.mbFmt) + ",\"mbpoll\":" + String(cfg.mbPoll) + ",\"mbtmo\":" + String(cfg.mbTmo);
   j += ",\"mbapi\":" + String(cfg.mbApi ? 1 : 0) + ",\"mbalm\":" + String(cfg.mbAlm ? 1 : 0) + ",\"sttag\":" + String(cfg.stTag) + ",\"mbrts\":" + String(cfg.board == 1 ? 1 : 0) + ",\"mbt\":[";
   for (int i = 0; i < NTAG; i++) { if (i) j += ","; j += "\"" + jsonEscape(tagStr(cfg.tag[i])) + "\""; }
-  j += "],\"emac\":\"" + ETH.macAddress() + "\"";
+  j += "],\"emac\":\"" + ethMacC + "\"";
   // U2.6: cloud portal (board key kabhi bahar nahi - sirf "set hai ya nahi")
-  j += ",\"cldon\":" + String(cfg.cldOn ? 1 : 0) + ",\"cldurl\":\"" + jsonEscape(cfg.cldUrl) + "\",\"cldser\":\"" + jsonEscape(cfg.cldSer) + "\",\"cldset\":" + String(cfg.cldKey.length() ? 1 : 0);
+  j += ",\"cldon\":" + String(cfg.cldOn ? 1 : 0) + ",\"cldurl\":\"" + jsonEscape(cfg.cldUrl) + "\",\"cldser\":\"" + jsonEscape(cfg.cldSer) + "\",\"cldset\":" + String(cfg.cldKey.length() ? 1 : 0) + ",\"cldlink\":" + String(cldLinked() ? 1 : 0);   // U3.3
   j += ",\"clddo\":" + String(cfg.cldDo) + ",\"cldinv\":" + String(cfg.cldInv ? 1 : 0);
   j += ",\"stsrc\":" + String(cfg.stSrc) + ",\"sturl\":\"" + jsonEscape(cfg.stUrl) + "\",\"stkey\":\"" + jsonEscape(cfg.stKey) + "\"";
   j += ",\"strun\":\"" + jsonEscape(cfg.stRun) + "\",\"stidle\":\"" + jsonEscape(cfg.stIdle) + "\",\"ststop\":\"" + jsonEscape(cfg.stStop) + "\"";
@@ -2609,6 +2649,138 @@ void applyRoutePreference() {
   if (eth_connected) { ETH.setDefault(); applyPublicDNS(); }
   else if (WiFi.status() == WL_CONNECTED) { WiFi.STA.setDefault(); }
 }
+
+// ==================== U3.2: LAN WATCHDOG (netTask, core 0) ====================
+// W5500 kabhi kabhi atak jata hai: LAN link + IP theek dikhte hain par board kuch RECEIVE nahi karta (portal / API "-1", PC se ping /
+// ARP nahi, dashboard nahi khulta) — pehle sirf restart se theek hota tha (RF26-000006 par U3.1 LAN OTA ke beech; factory F1.7 me bhi).
+// Ab: LAN se 60 s koi jawab nahi (portal / API / status URL ka koi bhi HTTP jawab, ya LAN se dashboard request = zinda) ->
+//   gateway ko ping (3) + TCP port 80, portal host + status URL host ko TCP. Koi bhi jawab (SYN-ACK ya RST) = LAN zinda -> kuch nahi.
+//   Sab chup = Ethernet chip dobara chalu (ETH.end + begin = W5500 reset; static IP wahi) — counting / DO / rules par koi asar nahi
+//   (ye alag task hai, loop chalta rehta hai). 60 s me phir chup = ek baar aur. Phir bhi = board restart, SIRF jab machine RUNNING
+//   nahi aur cycle beech me nahi (cloud OTA wala niyam, count pehle save). Is boot me LAN se kabhi jawab aaya hi nahi (khaali LAN /
+//   gateway ping nahi deta) = watchdog kuch nahi karta (bina wajah reset nahi). Cable nikla = "ETH Down" = watchdog ka kaam nahi.
+#define NET_QUIET_MS 60000UL
+volatile uint32_t netRxAt = 0;                       // aakhri baar LAN se jawab (millis)
+volatile bool     netEver = false;                   // is boot me LAN se kabhi jawab aaya
+volatile bool     netSim = false;                    // USB "NET SIM" (AUTH): jaanch — LAN ko chup maano
+volatile bool     netResetReq = false;               // USB "NET RESET" (AUTH): Ethernet abhi dobara chalu
+volatile bool     netRestartReq = false, netHung = false;   // loop: board restart jab machine nahi chal rahi
+volatile bool     netEvtReset = false, netEvtBack = false;  // loop: addLog / mDNS (task se addLog nahi)
+volatile uint16_t netResets = 0;                     // is boot me kitni baar Ethernet dobara chalu kiya
+uint8_t           netStage = 0;                      // 0 theek · 1, 2 = itni baar dobara chalu kiya, ab jawab ka intezaar (sirf netTask)
+unsigned long     netResetAt = 0;
+char              netWhy[64] = "";
+String            ethSip, ethSgw, ethSmk;            // static IP (boot par padha; ETHCFG ke baad waise bhi REBOOT)
+void netAlive() { if (netSim || !eth_connected) return; netRxAt = millis(); netEver = true; }
+void ethStart(bool boot) {                           // W5500 chalu + static IP (setup + watchdog)
+  ETH.begin(ETH_PHY_W5500, 1, ETH_CS_PIN, ETH_INT_PIN, cfg.board ? 39 : -1, SPI);
+  if (boot) {
+    ethSip = preferences.getString("ethIp", ""); ethSgw = preferences.getString("ethGw", ETH_GW_DEFAULT); ethSmk = preferences.getString("ethMask", ETH_MASK_DEFAULT);
+    if (ethSip.equalsIgnoreCase("dhcp")) ethSip = "";
+  }
+  IPAddress ip, gw, mk;
+  if (ethSip.length() && ip.fromString(ethSip) && gw.fromString(ethSgw) && mk.fromString(ethSmk)) {
+    ETH.config(ip, gw, mk, IPAddress(8, 8, 8, 8), IPAddress(1, 1, 1, 1));
+    if (boot) Serial.printf("ETH static IP: %s  gw %s\n", ethSip.c_str(), ethSgw.c_str());
+  } else if (boot) Serial.println(F("ETH: DHCP"));
+}
+static volatile int pingRx = 0; static volatile bool pingEnd = false;
+static void pingOkCb(esp_ping_handle_t, void *) { pingRx = pingRx + 1; }
+static void pingEndCb(esp_ping_handle_t, void *) { pingEnd = true; }
+bool pingIp(const IPAddress &ip, int n) {            // ICMP echo; true = kam se kam ek jawab
+  if (!(uint32_t)ip) return false;
+  esp_ping_config_t c = ESP_PING_DEFAULT_CONFIG();
+  c.count = n; c.interval_ms = 300; c.timeout_ms = 1000; c.data_size = 32; c.task_stack_size = 3072;
+  IP_ADDR4(&c.target_addr, ip[0], ip[1], ip[2], ip[3]);
+  esp_ping_callbacks_t cb = {}; cb.on_ping_success = pingOkCb; cb.on_ping_end = pingEndCb;
+  esp_ping_handle_t h = nullptr; pingRx = 0; pingEnd = false;
+  if (esp_ping_new_session(&c, &cb, &h) != ESP_OK) return false;
+  esp_ping_start(h);
+  unsigned long t = millis(); while (!pingEnd && millis() - t < (unsigned long)n * 1400UL + 600UL) vTaskDelay(pdMS_TO_TICKS(50));
+  esp_ping_stop(h); esp_ping_delete_session(h);
+  return pingRx > 0;
+}
+bool tcpAnswer(const IPAddress &ip, uint16_t port, int ms) {   // SYN-ACK ya RST aaya = LAN receive zinda (port band ho tab bhi)
+  if (!(uint32_t)ip || !port) return false;
+  int s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP); if (s < 0) return false;
+  fcntl(s, F_SETFL, fcntl(s, F_GETFL, 0) | O_NONBLOCK);
+  struct sockaddr_in a; memset(&a, 0, sizeof(a)); a.sin_family = AF_INET; a.sin_port = htons(port); a.sin_addr.s_addr = (uint32_t)ip;
+  bool ok = false;
+  if (connect(s, (struct sockaddr *)&a, sizeof(a)) == 0) ok = true;
+  else if (errno == EINPROGRESS) {
+    fd_set w; FD_ZERO(&w); FD_SET(s, &w); struct timeval tv; tv.tv_sec = ms / 1000; tv.tv_usec = (ms % 1000) * 1000;
+    if (select(s + 1, nullptr, &w, nullptr, &tv) > 0) { int e = 0; socklen_t l = sizeof(e); getsockopt(s, SOL_SOCKET, SO_ERROR, &e, &l); ok = (e == 0 || e == ECONNREFUSED || e == ECONNRESET); }
+  }
+  close(s); return ok;
+}
+bool urlHostIp(const String &u, IPAddress &ip, uint16_t &port) {   // sirf IP wala URL (naam = DNS: atke LAN me waise bhi nahi chalega)
+  int s = u.indexOf("://"); if (s < 0) return false; s += 3;
+  int e = s; while (e < (int)u.length() && u[e] != '/' && u[e] != ':') e++;
+  if (!ip.fromString(u.substring(s, e))) return false;
+  port = u.startsWith("https") ? 443 : 80;
+  if (e < (int)u.length() && u[e] == ':') { long p = u.substring(e + 1).toInt(); if (p > 0 && p < 65536) port = (uint16_t)p; }
+  return true;
+}
+bool netProbe(String &how) {                         // true = LAN se jawab aaya
+  if (netSim) { how = "simulated silence (NET SIM)"; return false; }
+  IPAddress gw = ethGwC;
+  if (pingIp(gw, 3)) { how = "gateway " + gw.toString() + " answers ping"; return true; }
+  if (tcpAnswer(gw, 80, 2000)) { how = "gateway " + gw.toString() + " answers TCP"; return true; }
+  String u1, u2; xSemaphoreTake(cfgMux, portMAX_DELAY); u1 = cfg.cldOn ? cfg.cldUrl : String(""); u2 = cfg.stUrl; xSemaphoreGive(cfgMux);
+  IPAddress h; uint16_t p = 0;
+  if (urlHostIp(u1, h, p) && !(h == gw) && tcpAnswer(h, p, 2000)) { how = "portal host answers TCP"; return true; }
+  if (urlHostIp(u2, h, p) && !(h == gw) && tcpAnswer(h, p, 2000)) { how = "status URL host answers TCP"; return true; }
+  how = "no reply from gateway " + gw.toString();
+  return false;
+}
+static void netGuardCb(void *) { netHung = true; }   // ETH.end / begin khud atak gaya (20 s) -> loop board restart (machine idle par)
+void ethRestart(const char *why) {                   // sirf netTask
+  netResets = netResets + 1; netStage++;
+  strlcpy(netWhy, why, sizeof(netWhy));
+  Serial.printf("[NET] LAN silent %lu s - %s - restarting the Ethernet chip (%u this boot)\n", (unsigned long)((millis() - netRxAt) / 1000UL), why, (unsigned)netResets);
+  esp_timer_handle_t g = nullptr; esp_timer_create_args_t ga = {}; ga.callback = netGuardCb; ga.name = "netguard";
+  if (esp_timer_create(&ga, &g) == ESP_OK) esp_timer_start_once(g, 20000000ULL);
+  eth_connected = false; vTaskDelay(pdMS_TO_TICKS(300));    // doosre task "eth_connected ?" dekh kar ruk jayein
+  ETH.end(); vTaskDelay(pdMS_TO_TICKS(300));
+  ethStart(false);
+  if (g) { esp_timer_stop(g); esp_timer_delete(g); }
+  netResetAt = millis(); netEvtReset = true;
+  Serial.println(F("[NET] Ethernet restarted - waiting for LAN"));
+}
+void netWatchStep() {
+  static bool saidOk = false;
+  unsigned long now = millis();
+  if (netResetReq) { netResetReq = false; if (eth_connected || netStage) ethRestart("USB NET RESET"); else Serial.println(F("[NET] LAN down (cable / switch) - nothing to restart")); return; }
+  if (netStage && (long)(netRxAt - netResetAt) > 0) {
+    netStage = 0; netRestartReq = false; netEvtBack = true;
+    Serial.printf("[NET] LAN answering again after Ethernet restart (%u this boot)\n", (unsigned)netResets);
+  }
+  if (!netStage && (!eth_connected || !netEver || now - netRxAt < NET_QUIET_MS)) { if (now - netRxAt < NET_QUIET_MS) saidOk = false; return; }
+  if (netStage && now - netResetAt < NET_QUIET_MS) return;     // abhi dobara chalu kiya: 60 s jawab ka intezaar
+  if (otaCldBusy) return;                                      // cloud OTA download chal raha: uske apne timeout
+  String how;
+  if (eth_connected && netProbe(how)) { netAlive(); if (!saidOk) Serial.printf("[NET] servers silent but LAN answers (%s) - LAN OK\n", how.c_str()); saidOk = true; return; }
+  if (!eth_connected) how = "LAN did not come back";
+  if (netStage >= 2) {
+    if (!netRestartReq) { netRestartReq = true; Serial.printf("[NET] Ethernet restarted twice, LAN still silent (%s) - board restart when the machine is not running\n", how.c_str()); }
+    return;
+  }
+  ethRestart(how.c_str());
+}
+void netTask(void *) {
+  vTaskDelay(pdMS_TO_TICKS(20000));
+  unsigned long last = 0;
+  for (;;) {
+    vTaskDelay(pdMS_TO_TICKS(1000));
+    if (netResetReq || millis() - last >= 5000UL) { last = millis(); netWatchStep(); }
+  }
+}
+String netJson() {
+  String j = "{\"eth\":" + String(eth_connected ? 1 : 0) + ",\"ip\":\"" + ethIpC.toString() + "\",\"gw\":\"" + ethGwC.toString() + "\"";
+  j += ",\"last\":" + String(netEver ? (long)((millis() - netRxAt) / 1000UL) : -1L) + ",\"stage\":" + String(netStage) + ",\"resets\":" + String((unsigned)netResets);
+  j += ",\"restartWait\":" + String((netRestartReq || netHung) ? 1 : 0) + ",\"sim\":" + String(netSim ? 1 : 0) + ",\"why\":\"" + jsonEscape(String(netWhy)) + "\"}";
+  return j;
+}
 String isoUtcNow() { time_t now = time(nullptr); struct tm *g = gmtime(&now); char b[24]; strftime(b, sizeof(b), "%Y-%m-%dT%H:%M:%SZ", g); return String(b); }
 
 // ==================== STATUS URL POLL (apiTask) ====================
@@ -2631,6 +2803,7 @@ int urlPoll(const String &url, const String &key, const String &run, const Strin
   int code = uh.GET();
   String body = (code > 0) ? uh.getString() : String("");
   if (code < 0) { uh.end(); begun = false; }
+  else netAlive();                                   // U3.2
   UrlSt u; portENTER_CRITICAL(&urlMux); u = urlSt; portEXIT_CRITICAL(&urlMux);
   u.http = code;
   if (code >= 200 && code < 300) {
@@ -2756,7 +2929,7 @@ String buildApiPayload() {
   d += "\"downtimeReason\":\"" + jsonEscape(downReason) + "\",\"downtimeNote\":\"" + jsonEscape(downNote) + "\",";
   d += "\"reasonPending\":" + String((reasonLock || reasonNeeded()) ? "true" : "false") + ",\"downtimeSec\":" + String(running ? 0 : reasonDownSec()) + ",";
   d += "\"operator\":\"" + jsonEscape(operatorName) + "\",\"lastOn\":\"" + String(lastOnTime) + "\",\"lastOff\":\"" + String(lastOffTime) + "\",";
-  d += "\"uptimeSec\":" + String(nowMs / 1000) + ",\"ethIp\":\"" + ETH.localIP().toString() + "\",";
+  d += "\"uptimeSec\":" + String(nowMs / 1000) + ",\"ethIp\":\"" + ethIpC.toString() + "\",";
   d += "\"wifiIp\":\"" + (WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() : String("0.0.0.0")) + "\",";
   d += "\"rssi\":" + String(WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : 0) + ",\"freeHeap\":" + String(ESP.getFreeHeap()) + "}";
   String p = "{";
@@ -2778,6 +2951,7 @@ int apiPost(const String &url, const String &key, const String &body) {
   http.addHeader("x-api-key", key);
   int code = http.POST(body);
   http.end();
+  if (code > 0) netAlive();                          // U3.2
   return code;
 }
 
@@ -2889,7 +3063,7 @@ void apiTask(void *) {
     // U3.1: naya network / IP (jaise board plant LAN par laga) -> server ko turant phir try karo, 5 min wait nahi
     {
       static uint32_t netSig = 0;
-      uint32_t ns = (eth_connected ? (uint32_t)ETH.localIP() : 0UL) ^ (WiFi.status() == WL_CONNECTED ? (uint32_t)WiFi.localIP() * 31UL : 0UL);
+      uint32_t ns = (eth_connected ? (uint32_t)ethIpC : 0UL) ^ (WiFi.status() == WL_CONNECTED ? (uint32_t)WiFi.localIP() * 31UL : 0UL);
       if (ns != netSig) { netSig = ns; apiQWait = 0; }
     }
     // ---- cloud push (U2.2: fail / net band -> record board par jama; net aate hi purane pehle, time ke saath) ----
@@ -3087,8 +3261,8 @@ void mbTask(void *) {
       if (!ipS.length()) cerr = "PLC IP not set";
       else if (!ip.fromString(ipS)) cerr = "invalid PLC IP";
       else if (!eth_connected && WiFi.status() != WL_CONNECTED) cerr = "board LAN / WiFi not connected";
-      else if (eth_connected && ip == ETH.localIP()) cerr = "PLC IP = board IP! (conflict - use different IPs)";
-      else if (eth_connected && ip == ETH.gatewayIP()) cerr = "PLC IP = router (gateway) IP!";
+      else if (eth_connected && ip == ethIpC) cerr = "PLC IP = board IP! (conflict - use different IPs)";
+      else if (eth_connected && ip == ethGwC) cerr = "PLC IP = router (gateway) IP!";
     } else {
       if (!uid || uid > 247) cerr = "RTU needs slave ID 1-247";
       bool rts = (brd == 1);
@@ -3180,7 +3354,7 @@ String mbWarn() {                                  // IP takraav / galat setting
   if (!cfg.mbIp.length()) return "PLC IP not set";
   if (!ip.fromString(cfg.mbIp)) return "invalid PLC IP";
   if (!eth_connected) return "Board LAN cable not connected";
-  IPAddress me = ETH.localIP(), gw = ETH.gatewayIP(), mk = ETH.subnetMask();
+  IPAddress me = ethIpC, gw = ethGwC, mk = ethMaskC;
   if (ip == me) return "PLC IP = board IP! Use different IPs";
   if (ip == gw) return "PLC IP = router (gateway) IP!";
   if (((uint32_t)ip ^ (uint32_t)me) & (uint32_t)mk) return "PLC is on a different network (board " + me.toString() + " / " + mk.toString() + ") - traffic goes via the router. Put the PLC on the board's network";
@@ -3250,12 +3424,12 @@ String ipCheckJson(String ipS, uint16_t port, const String &plcIp, uint16_t plcP
   ipS.trim(); IPAddress ip;
   if (!ip.fromString(ipS)) return "{\"ok\":false,\"err\":\"invalid IP\"}";
   if (!eth_connected) return "{\"ok\":false,\"err\":\"board LAN (Ethernet) not connected\"}";
-  IPAddress me = ETH.localIP(), gw = ETH.gatewayIP(), mk = ETH.subnetMask();
+  IPAddress me = ethIpC, gw = ethGwC, mk = ethMaskC;
   bool self = (ip == me), same = (((uint32_t)ip ^ (uint32_t)me) & (uint32_t)mk) == 0;
-  String j = "{\"ok\":true,\"ip\":\"" + ip.toString() + "\",\"board\":\"" + me.toString() + "\",\"gw\":\"" + gw.toString() + "\",\"mask\":\"" + mk.toString() + "\",\"bmac\":\"" + ETH.macAddress() + "\"";
+  String j = "{\"ok\":true,\"ip\":\"" + ip.toString() + "\",\"board\":\"" + me.toString() + "\",\"gw\":\"" + gw.toString() + "\",\"mask\":\"" + mk.toString() + "\",\"bmac\":\"" + ethMacC + "\"";
   j += ",\"self\":" + String(self ? 1 : 0) + ",\"isgw\":" + String(ip == gw ? 1 : 0) + ",\"same\":" + String(same ? 1 : 0) + ",\"plc\":" + String(plcIp.length() && ip.toString() == plcIp ? 1 : 0);
   int used = -1; String mac;                          // -1 = pata nahi (alag network: ARP nahi chalta)
-  if (self) { used = 1; mac = ETH.macAddress(); }
+  if (self) { used = 1; mac = ethMacC; }
   else if (same) {
     ArpJob job; memset(&job, 0, sizeof(job));
     IP4_ADDR(&job.ip, ip[0], ip[1], ip[2], ip[3]); IP4_ADDR(&job.me, me[0], me[1], me[2], me[3]);
@@ -3322,7 +3496,7 @@ String macStr() {                                 // base MAC (module label wala
   return String(b);
 }
 String netIpTxt() {
-  String t = eth_connected ? ("LAN " + ETH.localIP().toString()) : String("no LAN");
+  String t = eth_connected ? ("LAN " + ethIpC.toString()) : String("no LAN");
   if (WiFi.status() == WL_CONNECTED) t += " | WiFi " + WiFi.localIP().toString();
   return t;
 }
@@ -3330,9 +3504,9 @@ String discJson() {
   bool w = (WiFi.status() == WL_CONNECTED);
   String j; j.reserve(360);
   j = "{\"rf\":1,\"id\":\"" + jsonEscape(cfg.id) + "\",\"name\":\"" + jsonEscape(cfg.name) + "\",\"site\":\"" + jsonEscape(cfg.site) + "\",\"fw\":\"" FW_VERSION "\",\"auto\":1";
-  j += ",\"ip\":\"" + (eth_connected ? ETH.localIP().toString() : String("")) + "\",\"wifiIp\":\"" + (w ? WiFi.localIP().toString() : String("")) + "\"";
+  j += ",\"ip\":\"" + (eth_connected ? ethIpC.toString() : String("")) + "\",\"wifiIp\":\"" + (w ? WiFi.localIP().toString() : String("")) + "\"";
   j += ",\"apIp\":\"" + ((WiFi.getMode() & WIFI_MODE_AP) ? WiFi.softAPIP().toString() : String("")) + "\"";
-  j += ",\"mac\":\"" + macStr() + "\",\"emac\":\"" + ETH.macAddress() + "\",\"host\":\"" + jsonEscape(hostStr) + "\",\"board\":" + String((int)cfg.board);
+  j += ",\"mac\":\"" + macStr() + "\",\"emac\":\"" + ethMacC + "\",\"host\":\"" + jsonEscape(hostStr) + "\",\"board\":" + String((int)cfg.board);
   j += ",\"state\":\"" + String(stateName(sysState)) + "\",\"count\":" + String((unsigned long)productionCount);
   if (cfg.mbMode) j += ",\"plc\":\"" + cfg.mbIp + "\"";   // U2.5: Studio IP takraav dekh sake
   j += ",\"new\":" + String(cfg.id == "NEW01" ? 1 : 0) + ",\"up\":" + String((unsigned long)(millis() / 1000)) + "}";
@@ -3542,6 +3716,7 @@ int tgSend(const String &tok, const String &chat, const char *txt, String &err) 
   int code = h.POST(body);
   String r = code > 0 ? h.getString() : String();
   h.end();
+  if (code > 0) netAlive();                          // U3.2
   if (code == 200 && r.indexOf("\"ok\":true") >= 0) return 1;
   if (code < 0) {
     char e[64] = ""; c.lastError(e, sizeof(e));
@@ -3782,6 +3957,22 @@ static bool cldDeny(const String &k) {
   for (const char *d : D) if (k == d) return true;
   return false;
 }
+// U3.3: board portal se juda? (serial + key, aur portal board ko pehchanta hai)
+bool cldLinked() { return cfg.cldSer.length() && cfg.cldKey.length() && cld401Run < 3; }
+// U3.3: local badlav ka raasta (cfgMux ke andar): 0 = seedha lagao, 1 = portal approval ke liye bheja, 2 = band (link / password), 3 = line bhari
+static int cldLocalRoute(String k, const String &v) {
+  k.trim(); k.toLowerCase();
+  if (!cldLinked()) return 0;
+  static const char *const LOCKK[] = {"cldon", "cldurl", "cldser", "cldkey", "clddo", "cldinv", "bpw"};
+  for (const char *l : LOCKK) if (k == l) return 2;
+  static const char *const LOCAL[] = {"pw", "wpass", "wssid", "wifi", "board", "ethip", "ethgw", "ethmask", "apikey", "stkey", "tgtok", "mlpass"};
+  for (const char *l : LOCAL) if (k == l) return 0;     // network / secret: portal kabhi nahi bhejta -> site par yahin
+  String e = "\"" + jsonEscape(k) + "\":\"" + jsonEscape(v) + "\"";
+  if (cldReqKv.length() + e.length() > 3000) return 3;
+  if (cldReqKv.length()) cldReqKv += ",";
+  cldReqKv += e;
+  return 1;
+}
 static void cldJsAdd(String &l, const String &k) { if (l.length() < 300) { if (l.length()) l += ","; l += "\"" + jsonEscape(k) + "\""; } }
 // loop: portal ke badlav  [{"id":5,"kv":{"target":"500",...}}, ...]  -> cfgSet + save; jawab cldAck me (agli hello)
 void cldApply(const String &a) {
@@ -3888,6 +4079,7 @@ String cldDataJson() {
   if (cfg.mbMode) d += ",\"plc\":\"" + String(mbDownFor(10000) ? "DOWN" : "OK") + "\"";
   if (cfg.cldDo) d += ",\"permit\":\"" + String(cldBlocked ? "START BLOCKED" : "START OK") + "\"";
   d += ",\"power\":\"" + String(powerOk ? "OK" : "CUT") + "\",\"estop\":" + String(estopActive ? 1 : 0) + ",\"up\":" + String(millis() / 60000UL);
+  if (netResets) d += ",\"nrst\":" + String((unsigned)netResets);   // U3.2: is boot me LAN atka -> Ethernet khud dobara chalu (kitni baar)
   d += ",\"time\":\"" + String(ts) + "\",\"fw\":\"" FW_VERSION "\"}";
   return d;
 }
@@ -3903,6 +4095,7 @@ int cldPost(const String &url, const String &ser, const String &key, const Strin
   int code = h.POST(body);
   resp = code > 0 ? h.getString() : String();
   h.end();
+  if (code > 0) netAlive();                          // U3.2: koi bhi HTTP jawab = LAN receive zinda
   return code;
 }
 static void cldSetSt(const char *s) { portENTER_CRITICAL(&cldMux); if (strcmp(cldSt, s)) strlcpy(cldSt, s, sizeof(cldSt)); portEXIT_CRITICAL(&cldMux); }
@@ -4010,12 +4203,15 @@ void cldTask(void *) {
     xSemaphoreTake(cfgMux, portMAX_DELAY);
     String ack = cldAck; bool sendCfg = (cldCfgSt == 2), sendLive = (cldLiveSt == 2);
     String body; body.reserve(1200 + ack.length() + (sendCfg ? cldCfgTxt.length() : 0) + (sendLive ? cldLiveTxt.length() : 0));
-    body = "{\"fw\":\"" FW_VERSION "\",\"ip\":\"" + (eth_connected ? ETH.localIP().toString() : WiFi.localIP().toString()) + "\",\"mac\":\"" + ETH.macAddress() + "\"";
+    body = "{\"fw\":\"" FW_VERSION "\",\"ip\":\"" + (eth_connected ? ethIpC.toString() : WiFi.localIP().toString()) + "\",\"mac\":\"" + ethMacC + "\"";
     body += ",\"data\":" + cldDataJson() + ",\"applied\":[" + ack + "]";
     if (sendCfg) body += ",\"cfg\":" + cldCfgTxt;
     if (sendLive) body += ",\"live\":" + cldLiveTxt;
     xSemaphoreGive(cfgMux);
     body += ",\"safe\":" + String(cldOtaSafe ? 1 : 0);
+    uint32_t rqId; String rqKv;                                           // U3.3: local badlav -> portal approval
+    xSemaphoreTake(cfgMux, portMAX_DELAY); rqId = cldReqId; rqKv = cldReqKv; xSemaphoreGive(cfgMux);
+    if (rqId && rqKv.length()) body += ",\"req\":{\"id\":" + String((unsigned long)rqId) + ",\"kv\":{" + rqKv + "}}";
     if (otaJob) body += ",\"ota\":{\"id\":" + String(otaJob) + ",\"st\":\"" + String(ost) + "\",\"pct\":" + String(otaPct) + ",\"err\":\"" + jsonEscape(String(oer)) + "\"}";
     else if (otaBootJob) body += ",\"ota\":{\"id\":" + String(otaBootJob) + ",\"st\":\"boot\",\"pct\":100,\"err\":\"\"}";   // naye code se pehli baar
     body += "}";
@@ -4049,7 +4245,10 @@ void cldTask(void *) {
         time_t me = time(nullptr);
         if (me < 1700000000 || labs((long)((long)me - (long)st)) > 600) { struct timeval tv = {(time_t)st, 0}; settimeofday(&tv, nullptr); cldRtcFix = true; }
       }
-      cldOkN = cldOkN + 1; cldLastOkMs = millis(); failRun = 0;
+      cldOkN = cldOkN + 1; cldLastOkMs = millis(); failRun = 0; cld401Run = 0;
+      uint32_t rok = strtoul(jsonPath(top, "req_ok").c_str(), nullptr, 10);   // U3.3: portal ne request le li
+      if (rok) { xSemaphoreTake(cfgMux, portMAX_DELAY); if (rok == cldReqId) { cldReqKv = ""; cldReqId = 0; } xSemaphoreGive(cfgMux);
+                 Serial.printf("[CLOUD] local change request %lu is waiting for approval on the portal\n", (unsigned long)rok); }
       // U2.7 live: portal par koi dekh raha (secs) -> har 2 s
       long ls = jsonPath(top, "live").toInt();
       cldLiveUntil = ls > 0 ? ((millis() + (unsigned long)(ls > 600 ? 600 : ls) * 1000UL) | 1UL) : 0;
@@ -4072,7 +4271,7 @@ void cldTask(void *) {
       if (failRun < 250) failRun++;
       cldFailN = cldFailN + 1;
       String err = code < 0 ? HTTPClient::errorToString(code) : ("HTTP " + String(code));
-      if (code == 401) err = "invalid board key - register again from Studio";
+      if (code == 401) { err = "invalid board key - register again from Studio"; if (cld401Run < 250) cld401Run++; }   // U3.3: 3x = link khule
       else if (code > 0) { String e = jsGetStr(resp, "err"); if (e.length()) err += " " + e; }
       char s[80]; snprintf(s, sizeof(s), "FAIL %s: %s", hms, err.c_str());
       cldSetSt(s);
@@ -4124,6 +4323,13 @@ void cldLoop() {
       }
     }
     if (otaBootClr) { otaBootClr = false; preferences.remove("otajob"); }
+    // U3.2: LAN watchdog (netTask) ke kaam jo sirf loop kar sakta hai: log, mDNS, aur board restart SIRF jab machine nahi chal rahi
+    if (netEvtReset) { netEvtReset = false; char m[100]; snprintf(m, sizeof(m), "LAN froze (%s) - Ethernet chip restarted automatically (%u)", netWhy, (unsigned)netResets); addLog(m); }
+    if (netEvtBack) { netEvtBack = false; addLog("LAN answering again after Ethernet restart"); startMDNS(); }
+    if ((netRestartReq || netHung) && cldOtaSafe && now > 150000UL && !otaCldBusy && !otaRestartReq) {
+      addLog(netHung ? "Ethernet restart hung - board restart (machine not running)" : "LAN still silent after 2 Ethernet restarts - board restart (machine not running)");
+      countSave(true); Serial.println(F("[NET] board restart (LAN watchdog)")); delay(400); ESP.restart();
+    }
     if (!otaValidDone && now > 120000UL) {             // 2 min theek chala = naya code pakka (warna restart par purana)
       otaValidDone = true;
       const esp_partition_t *p = esp_ota_get_running_partition(); esp_ota_img_states_t s;
@@ -4241,6 +4447,9 @@ void handleUpdateUpload() {
     otaAuthOk = (pwCheck(server.arg("pw")) == 1); otaBegun = false; otaWebErr = "";
     if (!otaAuthOk) { Serial.println(F("OTA: wrong password")); return; }
     if (otaCldBusy || otaRestartReq) { Serial.println(F("OTA: cloud OTA in progress - web OTA later")); return; }   // U2.7
+    { xSemaphoreTake(cfgMux, portMAX_DELAY); bool lk = cldLinked(); xSemaphoreGive(cfgMux);            // U3.3: sirf portal OTA (approval)
+      if (lk) { otaWebErr = "This board is linked to the company portal - new firmware only through portal OTA (with approval)";
+                Serial.println(F("OTA: refused - board linked to portal")); addLog("Web OTA refused: board linked to portal"); return; } }
     // U3.0: sirf signed firmware - password jaanne wala bhi apna (bina signature) code nahi daal sakta
     if (!hexBytes(server.arg("sig"), otaWebSig, 64)) {
       otaWebErr = "SIGNATURE MISSING - this board (U3.0+) accepts only signed firmware: send the .bin together with its .rfsig (Studio 3.5+ does this; sign with SIGN_FIRMWARE.bat)";
@@ -4305,10 +4514,10 @@ String buildDataJson() {
   json += "\"fw\":\"" FW_VERSION "\",\"auto\":1,";
   json += "\"time\":\"" + jsonEscape(String(timeStr)) + "\",";
   json += "\"op\":\"" + jsonEscape(operatorName) + "\",";
-  json += "\"ip\":\"" + ETH.localIP().toString() + "\",";
+  json += "\"ip\":\"" + ethIpC.toString() + "\",";
   json += "\"wifiIp\":\"" + (wifiOk ? WiFi.localIP().toString() : String("0.0.0.0")) + "\",";
   json += "\"apIp\":\"" + WiFi.softAPIP().toString() + "\",";
-  json += "\"mac\":\"" + macStr() + "\",\"emac\":\"" + ETH.macAddress() + "\",";
+  json += "\"mac\":\"" + macStr() + "\",\"emac\":\"" + ethMacC + "\",";
   json += "\"usblock\":" + String(usbLockState()) + ",";                         // U2.9: eFuse USB lock (0/1/2)
   json += "\"wifiSsid\":\"" + jsonEscape(wifiSsid) + "\",";
   json += "\"wifiOk\":" + String(wifiOk ? "true" : "false") + ",";
@@ -4386,8 +4595,8 @@ String buildDataJson() {
           ",\"given\":\"" + jsonEscape(downReason) + "\",\"note\":\"" + jsonEscape(downNote) +
           "\",\"downSec\":" + String(sysState == ST_RUNNING ? 0 : reasonDownSec()) +
           ",\"list\":\"" + jsonEscape(reasonList) + "\"},";
-  json += "\"net\":{\"eth\":" + String(eth_connected ? 1 : 0) + ",\"ethIp\":\"" + (eth_connected ? ETH.localIP().toString() : String("")) +
-          "\",\"wifi\":" + String(wifiOk ? 1 : 0) + ",\"inet\":\"" + String(eth_connected ? "LAN" : (wifiOk ? "WiFi" : "none")) + "\"},";
+  json += "\"net\":{\"eth\":" + String(eth_connected ? 1 : 0) + ",\"ethIp\":\"" + (eth_connected ? ethIpC.toString() : String("")) +
+          "\",\"wifi\":" + String(wifiOk ? 1 : 0) + ",\"inet\":\"" + String(eth_connected ? "LAN" : (wifiOk ? "WiFi" : "none")) + "\",\"nrst\":" + String((unsigned)netResets) + "},";
   json += "\"machine\":\"" + jsonEscape(cfg.name) + "\",\"machineId\":\"" + jsonEscape(cfg.id) + "\",\"site\":\"" + jsonEscape(cfg.site) + "\",";
   json += "\"apiUrl\":\"" + jsonEscape(cfg.apiOn ? cfg.apiUrl : String("(cloud push OFF)")) + "\",\"apiLabel\":\"" + jsonEscape(cfg.apiLabel) + "\",";
   { String eip = preferences.getString("ethIp", ""); if (eip.equalsIgnoreCase("dhcp")) eip = "";
@@ -4416,7 +4625,8 @@ String buildDataJson() {
   json += "]}";
   return json;
 }
-void handleData() { addCorsHeaders(); server.send(200, "application/json", buildDataJson()); }
+void netAliveWeb() { if (eth_connected && server.client().localIP() == ethIpC) netAlive(); }   // U3.2: LAN se dashboard / Studio request aayi = LAN zinda
+void handleData() { netAliveWeb(); addCorsHeaders(); server.send(200, "application/json", buildDataJson()); }
 
 // ---- LIVE MONITOR: chhota + tez JSON, since=N ke baad ke saare DI events (koi pulse miss nahi) ----
 String buildLiveJson(uint32_t since) {
@@ -4471,6 +4681,7 @@ String buildLiveJson(uint32_t since) {
   return j;
 }
 void handleLive() {
+  netAliveWeb();
   addCorsHeaders(); server.sendHeader("Cache-Control", "no-store");
   server.send(200, "application/json", buildLiveJson((uint32_t)strtoul(server.arg("since").c_str(), nullptr, 10)));
 }
@@ -4480,23 +4691,29 @@ void handleConfig() {
   addCorsHeaders();
   if (server.method() == HTTP_POST) {
     if (!needPw()) return;
-    int n = 0; bool reboot = false; String unknown, bad;
+    int n = 0, nq = 0; bool reboot = false; String unknown, bad, lockd;   // U3.3: nq = approval ke liye, lockd = band
     bool tmp = server.arg("tmp") == "1";          // tmp=1: sirf abhi ke liye (flash me save nahi). Sirf pw bhejo = RAM wali setting save
     xSemaphoreTake(cfgMux, portMAX_DELAY);
     for (int i = 0; i < server.args(); i++) {
       String k = server.argName(i);
       if (k == "plain" || k == "tmp") continue;
+      int lr = cldLocalRoute(k, server.arg(i));                         // U3.3: board portal se juda
+      if (lr == 1) { nq++; continue; }
+      if (lr >= 2) { if (lockd.length() < 200) { if (lockd.length()) lockd += ","; lockd += "\"" + jsonEscape(k) + "\""; } continue; }
       int r = cfgSet(k, server.arg(i));
       if (r == 0) { if (unknown.length() < 200) { if (unknown.length()) unknown += ","; unknown += "\"" + jsonEscape(k) + "\""; } }
       else if (r == 3) { if (bad.length() < 200) { if (bad.length()) bad += ","; bad += "\"" + jsonEscape(k) + "\""; } }
       else { n++; if (r == 2) reboot = true; }
     }
+    if (nq) { cldReqId = esp_random() | 1UL; cldKick = true; }            // U3.3: naya request (pichhla + naya = ek)
     cfgAfterChange();
     if (tmp) { if (n) cfgDirty = true; }
     else { cfgSaveAll(); cfgDirty = false; }
     xSemaphoreGive(cfgMux);
     char m[64]; snprintf(m, sizeof(m), "Config %s (%d settings)%s", tmp ? "temporary" : "saved", n, reboot ? " - reboot" : ""); if (!tmp) addLog(m); Serial.println(m);
-    server.send(200, "application/json", "{\"ok\":true,\"n\":" + String(n) + ",\"saved\":" + String(tmp ? "false" : "true") + ",\"dirty\":" + String(cfgDirty ? "true" : "false") + ",\"reboot\":" + String(reboot ? "true" : "false") + ",\"unknown\":[" + unknown + "],\"bad\":[" + bad + "]}");
+    if (nq) { char q[72]; snprintf(q, sizeof(q), "%d setting(s) sent to the portal for approval", nq); addLog(q); Serial.println(q); }   // U3.3
+    server.send(200, "application/json", "{\"ok\":true,\"n\":" + String(n) + ",\"saved\":" + String(tmp ? "false" : "true") + ",\"dirty\":" + String(cfgDirty ? "true" : "false") + ",\"reboot\":" + String(reboot ? "true" : "false") + ",\"unknown\":[" + unknown + "],\"bad\":[" + bad + "]"
+                + ",\"approval\":" + String(nq) + ",\"locked\":[" + lockd + "],\"linked\":" + String(cldLinked() ? 1 : 0) + "}");
     return;
   }
   server.send(200, "application/json", cfgJson());
@@ -4834,8 +5051,12 @@ void serialBridge() {
       String kv = cmd.substring(7); int eq = kv.indexOf('=');
       if (eq <= 0) { Serial.println(F("@@ERR CFGSET key=value")); continue; }
       xSemaphoreTake(cfgMux, portMAX_DELAY);
-      int r = cfgSet(kv.substring(0, eq), kv.substring(eq + 1));
+      int lr = cldLocalRoute(kv.substring(0, eq), kv.substring(eq + 1));   // U3.3: board portal se juda
+      if (lr == 1) { cldReqId = esp_random() | 1UL; cldKick = true; }
+      int r = lr ? -1 : cfgSet(kv.substring(0, eq), kv.substring(eq + 1));
       xSemaphoreGive(cfgMux);
+      if (lr == 1) { Serial.println("@@OK " + kv.substring(0, eq) + " (sent to the portal for approval)"); continue; }
+      if (lr >= 2) { Serial.println("@@ERR locked " + kv.substring(0, eq) + " - board is linked to the portal"); continue; }
       if (r == 0) Serial.println("@@ERR unknown key " + kv.substring(0, eq));
       else if (r == 3) Serial.println("@@ERR bad value " + kv.substring(0, eq));
       else { cfgDirty = true; if (r == 2) usbReboot = true; Serial.println("@@OK " + kv.substring(0, eq)); }
@@ -4887,6 +5108,9 @@ void serialBridge() {
       else if (r == 1) serialSendLine("@@IPCHECK ", String(ipcRes));
       else if (r == 0) Serial.println(F("@@IPCHECK {\"ok\":false,\"busy\":1,\"err\":\"previous check still running - retry in 2 s\"}")); }
     else if (up == "PING")   { Serial.println(F("@@PONG")); }
+    else if (up == "NET")    serialSendLine("@@NET ", netJson());                         // U3.2: LAN watchdog haal
+    else if (up == "NET RESET") { netResetReq = true; Serial.println(F("@@OK net reset - Ethernet chip restarts within 1 s")); }
+    else if (up == "NET SIM")   { netSim = true; Serial.println(F("@@OK net sim - LAN treated as silent: Ethernet restart ~60 s, again ~2 min, then board restart when the machine is not running (REBOOT = off)")); }
     else if (up == "EFUSE")  { Serial.printf("@@EFUSE %d\n", usbLockState()); }          // U2.9: USB lock haal (padhna khula)
     else if (up.startsWith("EFUSE LOCK ")) {                                              // U2.9: HAMESHA KE LIYE (upar AUTH gate)
       String m = cmd.substring(11); m.trim(); m.toUpperCase();
@@ -4989,24 +5213,18 @@ void setup() {
   WiFi.onEvent([](arduino_event_id_t event) {
     switch (event) {
       case ARDUINO_EVENT_ETH_START: ETH.setHostname(hostStr.c_str()); break;
-      case ARDUINO_EVENT_ETH_GOT_IP: Serial.print(F("ETH IP: ")); Serial.println(ETH.localIP()); eth_connected = true; applyRoutePreference(); break;
-      case ARDUINO_EVENT_ETH_DISCONNECTED:
-      case ARDUINO_EVENT_ETH_STOP: Serial.println(F("ETH Down")); eth_connected = false; applyRoutePreference(); break;
+      case ARDUINO_EVENT_ETH_GOT_IP:                 // U3.2: IP / gateway / mask yahin ek baar (baaki code cache padhta hai, ETH object nahi)
+        ethIpC = ETH.localIP(); ethGwC = ETH.gatewayIP(); ethMaskC = ETH.subnetMask();
+        Serial.print(F("ETH IP: ")); Serial.println(ethIpC); eth_connected = true; applyRoutePreference(); break;
+      case ARDUINO_EVENT_ETH_DISCONNECTED: Serial.println(F("ETH Down")); eth_connected = false; applyRoutePreference(); break;
+      case ARDUINO_EVENT_ETH_STOP: Serial.println(F("ETH Down")); eth_connected = false; ethIpC = IPAddress(); applyRoutePreference(); break;
       case ARDUINO_EVENT_WIFI_STA_GOT_IP: applyRoutePreference(); break;
       default: break;
     }
   });
   SPI.begin(ETH_SCLK_PIN, ETH_MISO_PIN, ETH_MOSI_PIN, -1);
-  ETH.begin(ETH_PHY_W5500, 1, ETH_CS_PIN, ETH_INT_PIN, cfg.board ? 39 : -1, SPI);
-  {
-    String sip = preferences.getString("ethIp", ""), sgw = preferences.getString("ethGw", ETH_GW_DEFAULT), smk = preferences.getString("ethMask", ETH_MASK_DEFAULT);
-    IPAddress ip, gw, mk;
-    if (sip.equalsIgnoreCase("dhcp")) sip = "";
-    if (sip.length() && ip.fromString(sip) && gw.fromString(sgw) && mk.fromString(smk)) {
-      ETH.config(ip, gw, mk, IPAddress(8, 8, 8, 8), IPAddress(1, 1, 1, 1));
-      Serial.printf("ETH static IP: %s  gw %s\n", sip.c_str(), sgw.c_str());
-    } else Serial.println(F("ETH: DHCP"));
-  }
+  ethStart(true);                                    // U3.2: begin + static IP ek function me (LAN watchdog bhi yahi chalata hai)
+  ethMacC = ETH.macAddress();
   for (int i = 0; i < 16 && !eth_connected; i++) delay(500);
 
   configTime(19800, 0, "pool.ntp.org", "time.nist.gov");   // IST
@@ -5072,8 +5290,10 @@ void setup() {
   xTaskCreatePinnedToCore(mbTask, "mbTask", 8192, nullptr, 1, nullptr, 0);          // U2.5: PLC link (Modbus)
   otaBootJob = preferences.getUInt("otajob", 0);                                   // U2.7: cloud OTA ke baad pehli boot -> portal ko batao
   if (otaBootJob) Serial.printf("[OTA] first boot after cloud OTA job %lu (%s)\n", (unsigned long)otaBootJob, FW_VERSION);
+  Serial.printf("[FW] %s link %s\n", FW_TAG, RF_LINK_TAG);                    // U3.3: RF_LINK_TAG bhi use = .bin me rehta hai
   Serial.printf("[FW] %s key %s\n", FW_TAG, FW_PUBKEY_ID);                         // FW_TAG yahan use = linker .bin se nahi hatata (portal isi se version pehchanta hai)
   xTaskCreatePinnedToCore(cldTask, "cldTask", 16384, nullptr, 1, nullptr, 0);       // U2.6: cloud portal
+  xTaskCreatePinnedToCore(netTask, "netTask", 6144, nullptr, 1, nullptr, 0);        // U3.2: LAN watchdog (W5500 atka = khud dobara chalu)
 
   addLog("System Booted (" FW_VERSION ")");
   getCurrentTime(lastOffTime); getCurrentTime(idleSince);
@@ -5084,7 +5304,7 @@ void setup() {
   updateStatusLed();
   outputsLoop();
   beep(2000, 60);
-  Serial.printf("Ready. LAN http://%s  |  AP http://%s  |  http://%s.local\n", ETH.localIP().toString().c_str(), WiFi.softAPIP().toString().c_str(), hostStr.c_str());
+  Serial.printf("Ready. LAN http://%s  |  AP http://%s  |  http://%s.local\n", ethIpC.toString().c_str(), WiFi.softAPIP().toString().c_str(), hostStr.c_str());
   Serial.printf("Count logic: %u steps, sensors mask 0x%02X | status: %s %s\n", cfg.nStep, countMask, cfg.stSrc == 0 ? "URL" : "sensors", cfg.stUrl.c_str());
   { int nr = 0; for (int r = 0; r < NRULE; r++) if (cfg.rule[r].en) nr++;
     Serial.printf("Line B: %s | rules: %d | target %lu | batch %u\n", cfg.bOn ? "ON" : "off", nr, (unsigned long)cfg.target, cfg.batch);
@@ -5104,7 +5324,7 @@ void wifiLoop() {
   else if (!nowConn && wifiWasConnected) { wifiWasConnected = false; addLog("WiFi Disconnected"); }
 #if WIFI_OFF_IF_SAME_LAN
   if (eth_connected && nowConn) {
-    IPAddress e = ETH.localIP(), w = WiFi.localIP(), m = ETH.subnetMask();
+    IPAddress e = ethIpC, w = WiFi.localIP(), m = ethMaskC;
     if (((uint32_t)e & (uint32_t)m) == ((uint32_t)w & (uint32_t)m)) { wifiHeldOff = true; WiFi.disconnect(false); addLog("WiFi STA off - same LAN as ETH"); }
   }
   if (wifiHeldOff && !eth_connected) { wifiHeldOff = false; lastWifiRetry = 0; }
