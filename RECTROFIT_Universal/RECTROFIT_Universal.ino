@@ -77,6 +77,14 @@
             USB: NET (state) | NET RESET, NET SIM (AUTH; test).
         Alarms: sensor atka · sensor mara · cycle lamba · lagatar adhoore · operator call · rule alarm
         LINE B: ek board par doosra sequence + alag count
+    * U3.3: ALWAYS LINKED TO THE PORTAL. A registered board (serial + key) stays connected to the company portal whatever
+            happens locally: cloud on is forced, the link settings (cldon / cldurl / cldser / cldkey / START permit DO) and the
+            board password cannot be changed from Studio / USB / the board page, and any other local settings change is NOT
+            applied but sent to the portal as a change request - it is applied only after approval (Approvals tab). Web / LAN
+            firmware upload is refused - new firmware only through portal OTA (approval + our signature). Empty or old office
+            LAN portal URL (192.168.1.33:8800) = https://rectrofit-cloud.onrender.com. Network / secret settings (LAN IP, WiFi,
+            API key, Telegram / mail) stay local (the portal never sends them). If the portal answers 'invalid board key' 3x
+            in a row (board unknown there), local link settings open again so Studio can register it once more.
     * U2.1 (PLC jaisa rules table):
         24 rules · memory bit M0..M15 · counter C0..C7 (power cut ke baad bhi) · DI edge (dabte / chhodte hi) · DO ka haal ·
           pehla scan · DO / M toggle.  Timer = "itni der" (TON) / off-delay (TOF) / pulse (TP) -> M bit me bhi.
@@ -105,6 +113,7 @@
 #include "lwip/dns.h"
 #include <WiFi.h>
 #include <NetworkClientSecure.h>
+#include "esp_random.h"            // U3.3: change-request id
 #include <HTTPClient.h>
 #include <WebServer.h>
 #include <ESPmDNS.h>
@@ -138,9 +147,14 @@
 #warning "Tools -> USB CDC On Boot: set to Enabled, otherwise Serial Monitor shows nothing"
 #endif
 
-#define FW_VERSION "U3.2"
+#define FW_VERSION "U3.3"
+// U3.3: hamesha portal se juda. Registered board (serial + key) ka link board par nahi badalta; local badlav = portal approval.
+#define CLD_DEFAULT_URL "https://rectrofit-cloud.onrender.com"   // company portal (Render)
+#define CLD_LEGACY_URL  "http://192.168.1.33:8800"                // purana office LAN portal -> apne aap Render
 // sign tool (fwsign.py) .bin me ye tag dhoondh kar version padhta hai - bina tag ke .bin sign nahi hoti
 __attribute__((used)) const char FW_TAG[] = "RFFW:" FW_VERSION ":RFFW";
+// U3.3: portal-link nishaan — portal / Studio sirf wahi firmware lete hain jisme ye ho (link code hataya = upload mana)
+__attribute__((used)) const char RF_LINK_TAG[] = "RFLINK:" FW_VERSION ":" CLD_DEFAULT_URL ":RFLINK";
 
 // ==================== BOARD PIN MAP (Waveshare, fixed) ====================
 #define DI1_PIN   4
@@ -564,6 +578,11 @@ char              cldSt[80] = "off";                   // haal (cldTask likhta h
 char              cldMid[24] = "", cldMname[44] = "", cldLastT[12] = "--:--:--";
 volatile uint32_t cldOkN = 0, cldFailN = 0, cldChgN = 0;
 volatile int      cldHttp = 0;
+// U3.3: local (Studio LAN / USB / board page) badlav jab board portal se juda hai -> portal approval ke liye (cfgMux ke andar)
+String            cldReqKv;                              // JSON object ka andar: "k":"v","k2":"v2"
+volatile uint32_t cldReqId = 0;                          // 0 = kuch nahi bhejna; portal ka "req_ok" isi id se saaf karta hai
+volatile uint8_t  cld401Run = 0;                         // lagatar "invalid board key" (portal board ko nahi pehchanta)
+bool cldLinked();                                        // U3.3 (neeche, cldDeny ke paas)
 volatile unsigned long cldLastOkMs = 0;
 portMUX_TYPE      cldMux = portMUX_INITIALIZER_UNLOCKED; // cldSt / cldMid / cldMname
 // U2.7: cloud Studio (live) + cloud OTA
@@ -977,6 +996,9 @@ void cfgLoad() {
   cfg.cldOn = p.getBool("cldon", cfg.cldOn); cfg.cldUrl = pGetS(p, "cldurl", cfg.cldUrl); cfg.cldSer = pGetS(p, "cldser", cfg.cldSer);
   cfg.cldKey = pGetS(p, "cldkey", cfg.cldKey); cfg.cldDo = p.getUChar("clddo", cfg.cldDo); cfg.cldInv = p.getBool("cldinv", cfg.cldInv);
   if (cfg.cldDo > 8) cfg.cldDo = 0;
+  // U3.3: registered = hamesha portal se juda; khaali / purana office LAN URL = Render
+  if (cfg.cldUrl == CLD_LEGACY_URL) cfg.cldUrl = CLD_DEFAULT_URL;
+  if (cfg.cldSer.length() && cfg.cldKey.length()) { cfg.cldOn = true; if (cfg.cldUrl.length() < 10) cfg.cldUrl = CLD_DEFAULT_URL; }
   // sanity
   if (cfg.nStep < 1 || cfg.nStep > NSTEP) cfg.nStep = 3;
   for (int s = 0; s < NSTEP; s++) cfg.st[s].pat = cleanPat(cfg.st[s].pat);
@@ -1423,7 +1445,7 @@ String cfgJson() {
   for (int i = 0; i < NTAG; i++) { if (i) j += ","; j += "\"" + jsonEscape(tagStr(cfg.tag[i])) + "\""; }
   j += "],\"emac\":\"" + ethMacC + "\"";
   // U2.6: cloud portal (board key kabhi bahar nahi - sirf "set hai ya nahi")
-  j += ",\"cldon\":" + String(cfg.cldOn ? 1 : 0) + ",\"cldurl\":\"" + jsonEscape(cfg.cldUrl) + "\",\"cldser\":\"" + jsonEscape(cfg.cldSer) + "\",\"cldset\":" + String(cfg.cldKey.length() ? 1 : 0);
+  j += ",\"cldon\":" + String(cfg.cldOn ? 1 : 0) + ",\"cldurl\":\"" + jsonEscape(cfg.cldUrl) + "\",\"cldser\":\"" + jsonEscape(cfg.cldSer) + "\",\"cldset\":" + String(cfg.cldKey.length() ? 1 : 0) + ",\"cldlink\":" + String(cldLinked() ? 1 : 0);   // U3.3
   j += ",\"clddo\":" + String(cfg.cldDo) + ",\"cldinv\":" + String(cfg.cldInv ? 1 : 0);
   j += ",\"stsrc\":" + String(cfg.stSrc) + ",\"sturl\":\"" + jsonEscape(cfg.stUrl) + "\",\"stkey\":\"" + jsonEscape(cfg.stKey) + "\"";
   j += ",\"strun\":\"" + jsonEscape(cfg.stRun) + "\",\"stidle\":\"" + jsonEscape(cfg.stIdle) + "\",\"ststop\":\"" + jsonEscape(cfg.stStop) + "\"";
@@ -3935,6 +3957,22 @@ static bool cldDeny(const String &k) {
   for (const char *d : D) if (k == d) return true;
   return false;
 }
+// U3.3: board portal se juda? (serial + key, aur portal board ko pehchanta hai)
+bool cldLinked() { return cfg.cldSer.length() && cfg.cldKey.length() && cld401Run < 3; }
+// U3.3: local badlav ka raasta (cfgMux ke andar): 0 = seedha lagao, 1 = portal approval ke liye bheja, 2 = band (link / password), 3 = line bhari
+static int cldLocalRoute(String k, const String &v) {
+  k.trim(); k.toLowerCase();
+  if (!cldLinked()) return 0;
+  static const char *const LOCKK[] = {"cldon", "cldurl", "cldser", "cldkey", "clddo", "cldinv", "bpw"};
+  for (const char *l : LOCKK) if (k == l) return 2;
+  static const char *const LOCAL[] = {"pw", "wpass", "wssid", "wifi", "board", "ethip", "ethgw", "ethmask", "apikey", "stkey", "tgtok", "mlpass"};
+  for (const char *l : LOCAL) if (k == l) return 0;     // network / secret: portal kabhi nahi bhejta -> site par yahin
+  String e = "\"" + jsonEscape(k) + "\":\"" + jsonEscape(v) + "\"";
+  if (cldReqKv.length() + e.length() > 3000) return 3;
+  if (cldReqKv.length()) cldReqKv += ",";
+  cldReqKv += e;
+  return 1;
+}
 static void cldJsAdd(String &l, const String &k) { if (l.length() < 300) { if (l.length()) l += ","; l += "\"" + jsonEscape(k) + "\""; } }
 // loop: portal ke badlav  [{"id":5,"kv":{"target":"500",...}}, ...]  -> cfgSet + save; jawab cldAck me (agli hello)
 void cldApply(const String &a) {
@@ -4171,6 +4209,9 @@ void cldTask(void *) {
     if (sendLive) body += ",\"live\":" + cldLiveTxt;
     xSemaphoreGive(cfgMux);
     body += ",\"safe\":" + String(cldOtaSafe ? 1 : 0);
+    uint32_t rqId; String rqKv;                                           // U3.3: local badlav -> portal approval
+    xSemaphoreTake(cfgMux, portMAX_DELAY); rqId = cldReqId; rqKv = cldReqKv; xSemaphoreGive(cfgMux);
+    if (rqId && rqKv.length()) body += ",\"req\":{\"id\":" + String((unsigned long)rqId) + ",\"kv\":{" + rqKv + "}}";
     if (otaJob) body += ",\"ota\":{\"id\":" + String(otaJob) + ",\"st\":\"" + String(ost) + "\",\"pct\":" + String(otaPct) + ",\"err\":\"" + jsonEscape(String(oer)) + "\"}";
     else if (otaBootJob) body += ",\"ota\":{\"id\":" + String(otaBootJob) + ",\"st\":\"boot\",\"pct\":100,\"err\":\"\"}";   // naye code se pehli baar
     body += "}";
@@ -4204,7 +4245,10 @@ void cldTask(void *) {
         time_t me = time(nullptr);
         if (me < 1700000000 || labs((long)((long)me - (long)st)) > 600) { struct timeval tv = {(time_t)st, 0}; settimeofday(&tv, nullptr); cldRtcFix = true; }
       }
-      cldOkN = cldOkN + 1; cldLastOkMs = millis(); failRun = 0;
+      cldOkN = cldOkN + 1; cldLastOkMs = millis(); failRun = 0; cld401Run = 0;
+      uint32_t rok = strtoul(jsonPath(top, "req_ok").c_str(), nullptr, 10);   // U3.3: portal ne request le li
+      if (rok) { xSemaphoreTake(cfgMux, portMAX_DELAY); if (rok == cldReqId) { cldReqKv = ""; cldReqId = 0; } xSemaphoreGive(cfgMux);
+                 Serial.printf("[CLOUD] local change request %lu is waiting for approval on the portal\n", (unsigned long)rok); }
       // U2.7 live: portal par koi dekh raha (secs) -> har 2 s
       long ls = jsonPath(top, "live").toInt();
       cldLiveUntil = ls > 0 ? ((millis() + (unsigned long)(ls > 600 ? 600 : ls) * 1000UL) | 1UL) : 0;
@@ -4227,7 +4271,7 @@ void cldTask(void *) {
       if (failRun < 250) failRun++;
       cldFailN = cldFailN + 1;
       String err = code < 0 ? HTTPClient::errorToString(code) : ("HTTP " + String(code));
-      if (code == 401) err = "invalid board key - register again from Studio";
+      if (code == 401) { err = "invalid board key - register again from Studio"; if (cld401Run < 250) cld401Run++; }   // U3.3: 3x = link khule
       else if (code > 0) { String e = jsGetStr(resp, "err"); if (e.length()) err += " " + e; }
       char s[80]; snprintf(s, sizeof(s), "FAIL %s: %s", hms, err.c_str());
       cldSetSt(s);
@@ -4403,6 +4447,9 @@ void handleUpdateUpload() {
     otaAuthOk = (pwCheck(server.arg("pw")) == 1); otaBegun = false; otaWebErr = "";
     if (!otaAuthOk) { Serial.println(F("OTA: wrong password")); return; }
     if (otaCldBusy || otaRestartReq) { Serial.println(F("OTA: cloud OTA in progress - web OTA later")); return; }   // U2.7
+    { xSemaphoreTake(cfgMux, portMAX_DELAY); bool lk = cldLinked(); xSemaphoreGive(cfgMux);            // U3.3: sirf portal OTA (approval)
+      if (lk) { otaWebErr = "This board is linked to the company portal - new firmware only through portal OTA (with approval)";
+                Serial.println(F("OTA: refused - board linked to portal")); addLog("Web OTA refused: board linked to portal"); return; } }
     // U3.0: sirf signed firmware - password jaanne wala bhi apna (bina signature) code nahi daal sakta
     if (!hexBytes(server.arg("sig"), otaWebSig, 64)) {
       otaWebErr = "SIGNATURE MISSING - this board (U3.0+) accepts only signed firmware: send the .bin together with its .rfsig (Studio 3.5+ does this; sign with SIGN_FIRMWARE.bat)";
@@ -4644,23 +4691,29 @@ void handleConfig() {
   addCorsHeaders();
   if (server.method() == HTTP_POST) {
     if (!needPw()) return;
-    int n = 0; bool reboot = false; String unknown, bad;
+    int n = 0, nq = 0; bool reboot = false; String unknown, bad, lockd;   // U3.3: nq = approval ke liye, lockd = band
     bool tmp = server.arg("tmp") == "1";          // tmp=1: sirf abhi ke liye (flash me save nahi). Sirf pw bhejo = RAM wali setting save
     xSemaphoreTake(cfgMux, portMAX_DELAY);
     for (int i = 0; i < server.args(); i++) {
       String k = server.argName(i);
       if (k == "plain" || k == "tmp") continue;
+      int lr = cldLocalRoute(k, server.arg(i));                         // U3.3: board portal se juda
+      if (lr == 1) { nq++; continue; }
+      if (lr >= 2) { if (lockd.length() < 200) { if (lockd.length()) lockd += ","; lockd += "\"" + jsonEscape(k) + "\""; } continue; }
       int r = cfgSet(k, server.arg(i));
       if (r == 0) { if (unknown.length() < 200) { if (unknown.length()) unknown += ","; unknown += "\"" + jsonEscape(k) + "\""; } }
       else if (r == 3) { if (bad.length() < 200) { if (bad.length()) bad += ","; bad += "\"" + jsonEscape(k) + "\""; } }
       else { n++; if (r == 2) reboot = true; }
     }
+    if (nq) { cldReqId = esp_random() | 1UL; cldKick = true; }            // U3.3: naya request (pichhla + naya = ek)
     cfgAfterChange();
     if (tmp) { if (n) cfgDirty = true; }
     else { cfgSaveAll(); cfgDirty = false; }
     xSemaphoreGive(cfgMux);
     char m[64]; snprintf(m, sizeof(m), "Config %s (%d settings)%s", tmp ? "temporary" : "saved", n, reboot ? " - reboot" : ""); if (!tmp) addLog(m); Serial.println(m);
-    server.send(200, "application/json", "{\"ok\":true,\"n\":" + String(n) + ",\"saved\":" + String(tmp ? "false" : "true") + ",\"dirty\":" + String(cfgDirty ? "true" : "false") + ",\"reboot\":" + String(reboot ? "true" : "false") + ",\"unknown\":[" + unknown + "],\"bad\":[" + bad + "]}");
+    if (nq) { char q[72]; snprintf(q, sizeof(q), "%d setting(s) sent to the portal for approval", nq); addLog(q); Serial.println(q); }   // U3.3
+    server.send(200, "application/json", "{\"ok\":true,\"n\":" + String(n) + ",\"saved\":" + String(tmp ? "false" : "true") + ",\"dirty\":" + String(cfgDirty ? "true" : "false") + ",\"reboot\":" + String(reboot ? "true" : "false") + ",\"unknown\":[" + unknown + "],\"bad\":[" + bad + "]"
+                + ",\"approval\":" + String(nq) + ",\"locked\":[" + lockd + "],\"linked\":" + String(cldLinked() ? 1 : 0) + "}");
     return;
   }
   server.send(200, "application/json", cfgJson());
@@ -4998,8 +5051,12 @@ void serialBridge() {
       String kv = cmd.substring(7); int eq = kv.indexOf('=');
       if (eq <= 0) { Serial.println(F("@@ERR CFGSET key=value")); continue; }
       xSemaphoreTake(cfgMux, portMAX_DELAY);
-      int r = cfgSet(kv.substring(0, eq), kv.substring(eq + 1));
+      int lr = cldLocalRoute(kv.substring(0, eq), kv.substring(eq + 1));   // U3.3: board portal se juda
+      if (lr == 1) { cldReqId = esp_random() | 1UL; cldKick = true; }
+      int r = lr ? -1 : cfgSet(kv.substring(0, eq), kv.substring(eq + 1));
       xSemaphoreGive(cfgMux);
+      if (lr == 1) { Serial.println("@@OK " + kv.substring(0, eq) + " (sent to the portal for approval)"); continue; }
+      if (lr >= 2) { Serial.println("@@ERR locked " + kv.substring(0, eq) + " - board is linked to the portal"); continue; }
       if (r == 0) Serial.println("@@ERR unknown key " + kv.substring(0, eq));
       else if (r == 3) Serial.println("@@ERR bad value " + kv.substring(0, eq));
       else { cfgDirty = true; if (r == 2) usbReboot = true; Serial.println("@@OK " + kv.substring(0, eq)); }
@@ -5233,6 +5290,7 @@ void setup() {
   xTaskCreatePinnedToCore(mbTask, "mbTask", 8192, nullptr, 1, nullptr, 0);          // U2.5: PLC link (Modbus)
   otaBootJob = preferences.getUInt("otajob", 0);                                   // U2.7: cloud OTA ke baad pehli boot -> portal ko batao
   if (otaBootJob) Serial.printf("[OTA] first boot after cloud OTA job %lu (%s)\n", (unsigned long)otaBootJob, FW_VERSION);
+  Serial.printf("[FW] %s link %s\n", FW_TAG, RF_LINK_TAG);                    // U3.3: RF_LINK_TAG bhi use = .bin me rehta hai
   Serial.printf("[FW] %s key %s\n", FW_TAG, FW_PUBKEY_ID);                         // FW_TAG yahan use = linker .bin se nahi hatata (portal isi se version pehchanta hai)
   xTaskCreatePinnedToCore(cldTask, "cldTask", 16384, nullptr, 1, nullptr, 0);       // U2.6: cloud portal
   xTaskCreatePinnedToCore(netTask, "netTask", 6144, nullptr, 1, nullptr, 0);        // U3.2: LAN watchdog (W5500 atka = khud dobara chalu)

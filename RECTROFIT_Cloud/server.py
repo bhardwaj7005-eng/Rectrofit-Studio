@@ -19,7 +19,8 @@ import os, sys, json, time, sqlite3, hashlib, hmac, secrets, threading, re, math
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "0.9.9.1-demo"   # 0.9.9.1: DEPLOY — HTTPS proxy (Caddy) ke peeche RF_TRUST_PROXY=1 = asli client IP X-Forwarded-For se (rate-limit / log sahi), deploy\ package · 0.9.9: ACCESS TICKS post par (engineer default auto-tick, super admin badle; extra: sab machines, bina approval, token, naye board) · 0.9.8.2: serial wapas RF26-000016 (sirf number; date/time history me) · 0.9.8.1: default post "IoT Engineer" (Service engineer access) · 0.9.8: POST (pad) — super admin pehle post banaye (naam + access), user banate waqt post chuno, naam ke saath post har jagah; super admin sirf EK · 0.9.7: 🗑 token hatao (board wapas stock) + 👥 Users tab (role dropdown: Super admin / Service engineer) + naya serial me date (RF261224-013) · 0.9.6: engineer seedha .ino upload -> portal isi PC par arduino-cli se compile (safe #include check) -> super admin code-diff dekh kar approve · 0.9.5: engineer machine page se apni .bin (Arduino Export Compiled Binary) upload -> super admin Approve = portal khud sign + OTA · 0.9.4: U3.2 LAN watchdog "nrst" = log "LAN froze — Ethernet restarted by itself" · 0.9.3: OTA ✅ sirf jab board 3 min chal kar naya firmware pakka kare (pehle band = rollback, saaf likha); list me har board ki aakhri OTA · 0.9.2: I/O jig test (F1.5) — approve + label sirf PASS ke baad; ↩ Undo reject ·0.9.1: Studio password khud portal se (factory key) · 0.9: har board ka apna password (F1.4) + password label · 0.8.1: label seedha TSC (TSPL) · 0.2: asli U2.6 board — aadha laga / board ka mana, setting list chapti, cloud keys sirf Studio se
+VERSION = "0.9.9.2-demo"   # 0.9.9.2: U3.3 — board par (Studio LAN / USB) kiya badlav = yahan Approvals me; U3.3+ firmware me portal-link nishaan zaroori; U3.3 board ko purana firmware nahi
+# 0.9.9.1: DEPLOY — HTTPS proxy (Caddy) ke peeche RF_TRUST_PROXY=1 = asli client IP X-Forwarded-For se (rate-limit / log sahi), deploy\ package · 0.9.9: ACCESS TICKS post par (engineer default auto-tick, super admin badle; extra: sab machines, bina approval, token, naye board) · 0.9.8.2: serial wapas RF26-000016 (sirf number; date/time history me) · 0.9.8.1: default post "IoT Engineer" (Service engineer access) · 0.9.8: POST (pad) — super admin pehle post banaye (naam + access), user banate waqt post chuno, naam ke saath post har jagah; super admin sirf EK · 0.9.7: 🗑 token hatao (board wapas stock) + 👥 Users tab (role dropdown: Super admin / Service engineer) + naya serial me date (RF261224-013) · 0.9.6: engineer seedha .ino upload -> portal isi PC par arduino-cli se compile (safe #include check) -> super admin code-diff dekh kar approve · 0.9.5: engineer machine page se apni .bin (Arduino Export Compiled Binary) upload -> super admin Approve = portal khud sign + OTA · 0.9.4: U3.2 LAN watchdog "nrst" = log "LAN froze — Ethernet restarted by itself" · 0.9.3: OTA ✅ sirf jab board 3 min chal kar naya firmware pakka kare (pehle band = rollback, saaf likha); list me har board ki aakhri OTA · 0.9.2: I/O jig test (F1.5) — approve + label sirf PASS ke baad; ↩ Undo reject ·0.9.1: Studio password khud portal se (factory key) · 0.9: har board ka apna password (F1.4) + password label · 0.8.1: label seedha TSC (TSPL) · 0.2: asli U2.6 board — aadha laga / board ka mana, setting list chapti, cloud keys sirf Studio se
                          # 0.3: Studio jaisa view (Setup + Live 2 s) + signed cloud OTA (U2.7) + purana page = "F5 karo"
                          # 0.4: FACTORY firmware (F1.0): naya board self-test -> portal approval -> serial + key -> apne aap universal OTA; QR label (TSC); MAC se tracing
                          # 0.5: warranty sirf button se (engineer / super admin), taareekh sirf super admin; QR se board ka itihaas (har engineer, sirf dekhna);
@@ -565,6 +566,33 @@ def board_used_key(e):
     b = q1("SELECT last_seen FROM boards WHERE serial=?", e["serial"])
     return bool(b and b["last_seen"] and b["last_seen"] >= (e["key_at"] or 0))     # nayi key se hello aa chuki = board ke paas key hai
 
+LINK_RE = re.compile(rb"RFLINK:([UF]\d{1,2}\.\d{1,2}[A-Za-z0-9._-]{0,8}):(https?://[A-Za-z0-9.\-]{3,80}(?::\d{1,5})?):RFLINK")
+def link_ok(binb, ver):
+    """0.9.9.2: U3.3+ firmware me portal-link code ka nishaan (wahi version) — link code hataya = portal / Studio nahi lete"""
+    return any(m.group(1).decode() == ver for m in LINK_RE.finditer(binb))
+def board_req(s, rq, t):
+    """0.9.9.2: U3.3 board machine par (Studio LAN / USB / board page) kiya badlav khud nahi lagata — yahan 'pending' change banta hai.
+    Approve (Approvals tab) = portal wahi badlav board ko bhejta hai. Wapas: board ki request id (board ise phir nahi bhejta)."""
+    if not isinstance(rq, dict): return 0
+    try: rid = int(rq.get("id"))
+    except (TypeError, ValueError): return 0
+    kv = rq.get("kv")
+    if not (0 < rid < 2 ** 32) or not isinstance(kv, dict): return 0
+    tag = f"[machine request {rid}]"
+    if q1("SELECT id FROM changes WHERE serial=? AND substr(note,1,?)=?", s, len(tag), tag): return rid       # pehle hi aa chuka (jawab kho gaya tha)
+    clean, skip = {}, []
+    for k, v in list(kv.items())[:80]:
+        k = str(k).strip().lower(); v = "" if v is None else str(v)
+        if KEY_RE.match(k) and k not in SECRET_KEYS and k not in NET_KEYS and k not in CLOUD_KEYS and k not in RO_KEYS and len(v) <= 200 and not re.search(r"[\r\n]", v) and len(clean) < 40:
+            clean[k] = v
+        else: skip.append(k[:16])
+    if not clean:
+        log("board", s, "change", f"Settings change made at the machine ignored — not allowed from there: {', '.join(skip)[:200]}"); return rid
+    cid = ex("INSERT INTO changes(serial,kv,note,by_name,by_role,at,status) VALUES(?,?,?,?,?,?,?)", s, json.dumps(clean),
+             tag + " changed at the machine (Studio LAN / USB / board page) — not applied until approved", "At the machine (Studio / USB)", "board", t, "pending")
+    log("board", s, "change", f"Change #{cid} made AT THE MACHINE (not applied yet — waiting for approval): " + ", ".join(f"{k}={v}" for k, v in clean.items())[:300] +
+        (f" — ignored: {', '.join(skip)[:120]}" if skip else ""))
+    return rid
 @route("POST", "/api/dev/hello", "dev")
 def r_hello(c):
     b = c.board; t = c.t; s = b["serial"]; body = c.body
@@ -591,6 +619,7 @@ def r_hello(c):
         elif t - b["last_seen"] > ONLINE_S:
             log("board", s, "online", f"Back online (after {(t - b['last_seen']) // 60} min)")
         upd(s, sets)
+        req_ok = board_req(s, body.get("req"), t)                # 0.9.9.2: U3.3 — machine par kiya badlav -> approval
         for a in body.get("applied") or []:
             if not isinstance(a, dict): continue
             try: cid = int(a.get("id"))
@@ -673,7 +702,7 @@ def r_hello(c):
             if j: ota_out = {"id": j["id"], "url": f"/api/dev/fw?id={j['id']}", "size": j["size"], "sha": j["sha"], "sig": j["sig"], "ver": j["ver"]}
     days = math.ceil((b["warranty_end"] - t) / DAY) if b["warranty_end"] else None
     # "live" + "ota" sabse pehle: board inhe "changes" se pehle wale hisse me dhoondhta hai (machine naam me "ota" likha ho to bhi galat na padhe)
-    return {"ok": True, "live": max(0, (b["live_until"] or 0) - t), "ota": ota_out, "t": t, "serial": s, "assigned": bool(b["machine_id"]),
+    return {"ok": True, "live": max(0, (b["live_until"] or 0) - t), "ota": ota_out, "req_ok": req_ok, "t": t, "serial": s, "assigned": bool(b["machine_id"]),
             "machine_id": b["machine_id"] or "", "machine_name": b["machine_name"] or "",
             "warranty_end": b["warranty_end"] or 0, "days_left": days, "lock": 1 if expired else 0, "want_cfg": b["want_cfg"] or 0, "changes": out, "next": HELLO_S}
 
@@ -1326,6 +1355,7 @@ def r_fw_upload(c):
     need(isinstance(sj, dict), "Also choose the .rfsig file (SIGN_FIRMWARE.bat created it next to the .bin)")
     ok, why, ver = rfsig.check_sig(binb, sj, Q); need(ok, why)
     need(fw_tuple(ver) >= (2, 7) or is_ffw(ver), f"{ver}: cloud OTA needs Universal U2.7 or newer (or FACTORY F1.0+)")
+    need(is_ffw(ver) or fw_tuple(ver) < (3, 3) or link_ok(binb, ver), f"{ver}: no portal-link code (RFLINK) in this .bin — U3.3+ must keep the portal link")
     kind = "FACTORY (only new boards in factory mode take it automatically)" if is_ffw(ver) else "Universal (machine)"
     h = hashlib.sha256(binb).hexdigest()
     with LOCK:
@@ -1373,6 +1403,7 @@ def bin_check(binb):
     except ValueError: raise ApiErr("No RECTROFIT version tag in this .bin — only the RECTROFIT Universal code can be uploaded (it has FW_VERSION). Did you export another sketch?")
     need(not is_ffw(ver), f"{ver} is FACTORY firmware — it never goes to a machine")
     need(fw_tuple(ver) >= (3, 0), f"{ver}: an upload from the machine page must be Universal U3.0 or newer")
+    need(fw_tuple(ver) < (3, 3) or link_ok(binb, ver), f"{ver}: the portal-link code (RF_LINK_TAG / cloud link) was removed from this firmware — a board must always stay linked to the portal. Start from the official RECTROFIT_Universal.ino")
     return ver
 def sign_key():
     """(d, Q) ya None + wajah. Gupt key ka koi hissa kabhi wapas / log me nahi jaata"""
@@ -1412,6 +1443,9 @@ def ino_check(src):
     ver = m[0]; need(rfsig.TAG_RE.fullmatch(b"RFFW:" + ver.encode() + b":RFFW"), f"FW_VERSION \"{ver[:20]}\" is not valid — use e.g. U3.3")
     need(not is_ffw(ver), f"{ver} is FACTORY firmware — it never goes to a machine")
     need(fw_tuple(ver) >= (3, 0), f"{ver}: an upload from the machine page must be Universal U3.0 or newer")
+    if fw_tuple(ver) >= (3, 3):                          # 0.9.9.2: portal-link code hamesha rahe
+        for w in ("RF_LINK_TAG", "cldTask", "cldLinked", "cldLocalRoute", "CLD_DEFAULT_URL"):
+            need(re.search(r"\b" + w + r"\b", t), f"'{w}' is missing — the portal-link code may not be removed (the board must always stay linked to the portal). Start from the official RECTROFIT_Universal.ino")
     return ver
 def compiler_ok(): return bool(FAKE_COMPILER) or os.path.isfile(ARDUINO_CLI)
 def compile_cmd(sk, out):
@@ -1700,6 +1734,7 @@ def ota_make(c, b, f, note):
     need(not is_ffw(f["ver"]), f"{f['ver']} is FACTORY firmware — it is never installed on a machine (only new boards in factory mode take it)")
     need(ota_capable(b["fw"]), f"Board has {b['fw'] or 'an old firmware'} — portal OTA needs U2.7 or newer (or FACTORY firmware). Install U2.7 once with Studio (LAN OTA) at the machine")
     need(b["fw"] != f["ver"], f"Board is already running {f['ver']}")
+    need(fw_tuple(b["fw"]) < (3, 3) or fw_tuple(f["ver"]) >= (3, 3), f"Board runs {b['fw']} (always linked to the portal) — it cannot go back to {f['ver']}, which has no portal lock. Choose U3.3 or newer")
     adm = c.user["role"] == "admin" or can(c, "direct")          # 0.9.9: post me "direct" tick = seedha
     with LOCK:
         a = q1("SELECT id, status FROM ota WHERE serial=? AND status IN ('pending','approved','running','restarting')", b["serial"])

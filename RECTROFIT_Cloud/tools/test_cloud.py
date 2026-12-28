@@ -226,6 +226,20 @@ def run(base, db):
     dbx(db, "UPDATE changes SET sent_at=sent_at-61 WHERE id=?", c5)
     r = fb.call(base, "/api/dev/hello", {"data": {}}, {"X-Serial": S, "X-Key": a.key}); chk([x["id"] for x in r["changes"]] == [c5], "ack nahi aaya = dobara bheja")
     a.apply(r["changes"][0]); a.hello(); chk(E.get("/api/machine?serial=" + S)["changes"][0]["status"] == "applied", "dobara bheja laga")
+    # --- 0.9.9.2: U3.3 board par (Studio LAN / USB) kiya badlav = Approvals me pending, board ki request id wapas ---
+    hk = {"X-Serial": S, "X-Key": a.key}; rid = 3141592653
+    r = fb.call(base, "/api/dev/hello", {"data": {}, "req": {"id": rid, "kv": {"target": "777", "op": "Suresh", "cldurl": "http://evil", "bpw": "x", "ethip": "1.2.3.4", "Bad-Key": "1"}}}, hk)
+    chk(r.get("req_ok") == rid, "0.9.9.2: portal ne machine request li (req_ok)", jd(r))
+    mc = [x for x in A.get("/api/admin/changes")["list"] if x["serial"] == S and "[machine request %d]" % rid in x["note"]]
+    chk(len(mc) == 1 and mc[0]["status"] == "pending" and {k for k, _, _ in mc[0]["kv"]} == {"target", "op"} and "At the machine" in mc[0]["by"], "0.9.9.2: machine ka badlav = pending (link / secret / network key nahi)", jd(mc))
+    r = fb.call(base, "/api/dev/hello", {"data": {}, "req": {"id": rid, "kv": {"target": "777"}}}, hk)
+    chk(r.get("req_ok") == rid and len([x for x in A.get("/api/admin/changes")["list"] if "[machine request %d]" % rid in x["note"]]) == 1, "0.9.9.2: wahi request dobara = ek hi (jawab kho gaya tha)")
+    chk(any("made AT THE MACHINE" in l["what"] and "ignored" in l["what"] for l in A.get("/api/admin/log")["list"]), "0.9.9.2: log: machine par badlav + kya chhoda")
+    r = fb.call(base, "/api/dev/hello", {"data": {}, "req": {"id": 5, "kv": {"cldon": "0", "bpw": "1"}}}, hk); chk(r.get("req_ok") == 5, "0.9.9.2: sirf mana wali keys = request saaf (board phir na bheje)")
+    chk(fb.call(base, "/api/dev/hello", {"data": {}, "req": {"id": "x"}}, hk).get("req_ok") == 0 and fb.call(base, "/api/dev/hello", {"data": {}}, hk).get("req_ok") == 0, "0.9.9.2: galat / bina request = 0")
+    chk(A.post("/api/admin/change_decide", {"id": mc[0]["id"], "ok": True})["ok"], "0.9.9.2: machine request approve")
+    r = fb.call(base, "/api/dev/hello", {"data": {}}, hk); chk([x["kv"] for x in r["changes"] if x["id"] == mc[0]["id"]] == [{"target": "777", "op": "Suresh"}], "0.9.9.2: approve = wahi badlav board ko", jd(r.get("changes")))
+    a.apply([x for x in r["changes"] if x["id"] == mc[0]["id"]][0]); a.hello()
     # --- note ---
     chk(E.post("/api/machine/note", {"serial": S, "note": "DI3 sensor badla"})["ok"], "note")
     chk(any(x["kind"] == "note" and "DI3" in x["what"] for x in E.get("/api/machine?serial=" + S)["log"]), "note log me")
@@ -536,8 +550,9 @@ def perm_tests(base, db, A, c, tk, fk):
     js = A.req("/app.js")["_raw"].decode("utf-8", "replace")
     chk("canP(" in js and "engTabs" in js and 'data-form="pset"' in js and "Save ticks" in js and "Default (auto-ticked)" in js and "View only" in js, "app.js: tick boxes + engineer tabs + view only")
 
-def mkbin(ver, n=90000, tag=True):
-    body = b"\xE9" + os.urandom(n) + ((b"RFFW:" + ver.encode() + b":RFFW") if tag else b"") + os.urandom(500)
+def mkbin(ver, n=90000, tag=True, link=True):
+    lk = (b"RFLINK:" + ver.encode() + b":https://rectrofit-cloud.onrender.com:RFLINK") if link else b""
+    body = b"\xE9" + os.urandom(n) + ((b"RFFW:" + ver.encode() + b":RFFW") if tag else b"") + lk + os.urandom(500)
     return body
 def signed(binb):
     return rfsig.make_sig(binb, KEY[0], KEY[1])
@@ -714,6 +729,8 @@ def ota_tests(base, db, A, a, b, tok, pws):
     factory_tests(base, db, A, a, pws)
 
 OFF_INO = ('#include <WiFi.h>\n#include "fw_pubkey.h"\n#define FW_VERSION "U3.2"\n' + "\n".join("int v%d = %d;" % (i, i) for i in range(200)) +
+           '\n#define CLD_DEFAULT_URL "https://rectrofit-cloud.onrender.com"\nconst char RF_LINK_TAG[] = "RFLINK:" FW_VERSION ":" CLD_DEFAULT_URL ":RFLINK";\n'
+           'bool cldLinked() { return true; }\nint cldLocalRoute(int k) { return k; }\nvoid cldTask(void *) {}\n'
            '\nvoid setup() { Serial.println("RFFW:" FW_VERSION ":RFFW"); }\nvoid loop() {}\n')
 FAKE_CC = r'''import sys, os, re, time
 sk, out = sys.argv[1], sys.argv[2]
@@ -727,13 +744,15 @@ if "COMPILE_ERROR_TEST" in src:
 ver = re.search(r'#define\s+FW_VERSION\s+"([^"]+)"', src).group(1)
 if "WRONG_TAG_TEST" in src: ver = "U9.9"
 h = bytearray(os.urandom(24)); h[0] = 0xE9; h[3] = 0x4F; h[12] = 9; h[13] = 0
-b = bytearray(bytes(h) + os.urandom(90000) + b"RFFW:" + ver.encode() + b":RFFW" + os.urandom(500)); b[0x8000:0x8002] = b"\x00\x00"
+lk = b"" if "NO_LINK_TEST" in src else b"RFLINK:" + ver.encode() + b":https://rectrofit-cloud.onrender.com:RFLINK"
+b = bytearray(bytes(h) + os.urandom(90000) + b"RFFW:" + ver.encode() + b":RFFW" + lk + os.urandom(500)); b[0x8000:0x8002] = b"\x00\x00"
 open(os.path.join(out, "RECTROFIT_Universal.ino.bin"), "wb").write(bytes(b))
 '''
-def s3bin(ver, n=90000, chip=9, flash=0x4F, merged=False, tag=True):
-    """Arduino 'Export Compiled Binary' jaisi .bin: ESP image header (0xE9, flash byte, chip id @12) + RFFW tag"""
+def s3bin(ver, n=90000, chip=9, flash=0x4F, merged=False, tag=True, link=True):
+    """Arduino 'Export Compiled Binary' jaisi .bin: ESP image header (0xE9, flash byte, chip id @12) + RFFW tag (+ U3.3 RFLINK nishaan)"""
     h = bytearray(os.urandom(24)); h[0] = 0xE9; h[3] = flash; h[12] = chip & 0xFF; h[13] = chip >> 8
-    b = bytearray(bytes(h) + os.urandom(n) + ((b"RFFW:" + ver.encode() + b":RFFW") if tag else b"") + os.urandom(500))
+    lk = (b"RFLINK:" + ver.encode() + b":https://rectrofit-cloud.onrender.com:RFLINK") if link else b""
+    b = bytearray(bytes(h) + os.urandom(n) + ((b"RFFW:" + ver.encode() + b":RFFW") if tag else b"") + lk + os.urandom(500))
     b[0x8000:0x8002] = b"\xAA\x50" if merged else b"\x00\x00"
     return bytes(b)
 def fwreq_tests(base, db, A, E, a, b, f28):
@@ -747,6 +766,8 @@ def fwreq_tests(base, db, A, E, a, b, f28):
     r = fup(E, s3bin("U3.3", flash=0x2F)); chk(r["_code"] == 400 and "16MB" in r["err"], "eng upload: chhota flash mana", r.get("err"))
     r = fup(E, s3bin("U3.3", merged=True)); chk(r["_code"] == 400 and "merged" in r["err"], "eng upload: merged.bin mana", r.get("err"))
     r = fup(E, s3bin("U3.3", tag=False)); chk(r["_code"] == 400 and "version tag" in r["err"], "eng upload: RFFW tag bina (doosra sketch) mana", r.get("err"))
+    r = fup(E, s3bin("U3.3", link=False)); chk(r["_code"] == 400 and "portal-link" in r["err"], "0.9.9.2: U3.3 .bin bina portal-link code = mana", r.get("err"))
+    r = fup(E, s3bin("U3.3", link=False) + b"RFLINK:U3.2:https://x.com:RFLINK"); chk(r["_code"] == 400 and "portal-link" in r["err"], "0.9.9.2: doosre version ka nishaan nahi chalta", r.get("err"))
     r = fup(E, s3bin("F1.9")); chk(r["_code"] == 400 and "FACTORY" in r["err"], "eng upload: factory firmware mana", r.get("err"))
     r = fup(E, s3bin("U2.9")); chk(r["_code"] == 400 and "U3.0" in r["err"], "eng upload: U3.0 se purana mana", r.get("err"))
     r = fup(E, s3bin("U3.1")); chk(r["_code"] == 400 and "already runs" in r["err"], "eng upload: board wala hi version mana", r.get("err"))
@@ -821,6 +842,8 @@ def fwreq_tests(base, db, A, E, a, b, f28):
            (eng + '\n__asm__("nop");\n', "__asm__", "__asm__"),
            (eng + "\n// note: we include this\n", "plain #include", "word include comment me bhi nahi"),
            (eng.replace('#define FW_VERSION "U3.8"', ""), "FW_VERSION", "FW_VERSION nahi"),
+           (eng.replace("void cldTask(void *) {}", ""), "cldTask", "0.9.9.2: link code (cldTask) hataya = mana"),
+           (eng.replace("RF_LINK_TAG[]", "RF_X_TAG[]"), "RF_LINK_TAG", "0.9.9.2: RF_LINK_TAG hataya = mana"),
            (eng.replace('"U3.8"', '"U2.9"'), "U3.0", "U3.0 se purana"),
            (eng.replace('"U3.8"', '"F1.9"'), "FACTORY", "factory version"),
            (eng.replace('"U3.8"', '"U3.3"'), "already runs", "board wala version"),
@@ -847,7 +870,8 @@ def fwreq_tests(base, db, A, E, a, b, f28):
     chk(E.post("/api/machine/fw_req_cancel", {"id": rs})["ok"], "compile ke beech cancel"); time.sleep(4)
     m = mreq(E, rs); chk(m["status"] == "cancelled" and not dbx(db, "SELECT file FROM fw_req WHERE id=?", rs)[0][0], "cancel ke baad compile khatam = cancelled hi (bin nahi)", jd(m))
     # approve par pehle se OTA chal raha = firmware save, OTA error saaf
-    r4 = fup(E, s3bin("U3.6"), note="test")["id"]; jx = A.post("/api/machine/ota", {"serial": S, "fw_id": f28})["id"]
+    r = A.post("/api/machine/ota", {"serial": S, "fw_id": f28}); chk(r["_code"] == 400 and "cannot go back" in r["err"], "0.9.9.2: U3.3 board ko purana (bina lock) firmware nahi", r.get("err"))
+    r4 = fup(E, s3bin("U3.6"), note="test")["id"]; jx = A.post("/api/machine/ota", {"serial": S, "fw_id": fino})["id"]
     r = A.post("/api/admin/fw_req_decide", {"id": r4, "ok": True}); chk(r.get("ok") and r["fw_id"] and not r["ota_id"] and "already" in r["ota_err"], "OTA busy = signed, OTA error saaf", jd(r))
     A.post("/api/machine/ota_cancel", {"id": jx}); f36 = r["fw_id"]
     # super admin machine page se upload = turant sign + OTA

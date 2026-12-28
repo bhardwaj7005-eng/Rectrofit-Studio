@@ -1,5 +1,7 @@
 /*
-  RECTROFIT FACTORY  F1.8  —  naye board ka PEHLA firmware (Board 1: Waveshare ESP32-S3-POE-ETH-8DI-8DO)
+  RECTROFIT FACTORY  F1.9  —  naye board ka PEHLA firmware (Board 1: Waveshare ESP32-S3-POE-ETH-8DI-8DO)
+  F1.9 (28-12-2026): portal = Render (https://rectrofit-cloud.onrender.com) — naya board power + internet milte hi
+        khud company portal se judta hai (office PC ki zaroorat nahi). Purana LAN URL (192.168.1.33:8800) = apne aap Render.
 
   F1.8 (24-12-2026): LAN WATCHDOG (user: "network atakne par board khud theek ho")
     - Dikkat: W5500 kabhi atak jata hai — LAN link + IP theek, par board kuch receive nahi karta (portal "HTTP -1", PC se ping nahi).
@@ -116,11 +118,12 @@
 #include "mbedtls/ecp.h"
 #include "fw_pubkey.h"        // wahi public key jo universal me (cloud OTA sirf hamari key se sign hua .bin)
 
-#define FW_VERSION "F1.8"
+#define FW_VERSION "F1.9"
 #define FW_MAJOR 1
-#define FW_MINOR 8
+#define FW_MINOR 9
 __attribute__((used)) const char FW_TAG[] = "RFFW:" FW_VERSION ":RFFW";
-#define PORTAL_DEFAULT "http://192.168.1.33:8800"     // company portal — badalna ho: USB serial "URL http://..." (yaad rehta hai)
+#define PORTAL_DEFAULT "https://rectrofit-cloud.onrender.com"   // F1.9: company portal (Render, internet) — badalna ho: USB serial "URL https://..." (yaad rehta hai)
+#define PORTAL_LEGACY  "http://192.168.1.33:8800"                // F1.9: purana office LAN portal -> apne aap Render
 
 // ==================== BOARD 1 PIN MAP (Waveshare, fixed — universal jaisa) ====================
 const uint8_t DI_PINS[8] = {4, 5, 6, 7, 8, 9, 10, 11};
@@ -897,7 +900,7 @@ void setup() {
   nonce = pfac.getString("nonce", "");
   if (nonce.length() != 64) { uint8_t r[32]; esp_fill_random(r, sizeof(r)); nonce = hexStr(r, sizeof(r)); pfac.putString("nonce", nonce); }
   portal = pcfg.isKey("cldurl") ? pcfg.getString("cldurl", PORTAL_DEFAULT) : String(PORTAL_DEFAULT);
-  if (portal.length() < 10) portal = PORTAL_DEFAULT;
+  if (portal.length() < 10 || portal == PORTAL_LEGACY) { portal = PORTAL_DEFAULT; pcfg.putString("cldurl", portal); }   // F1.9: purana LAN portal = Render
   if (pfac.getBool("done", false) && pcfg.isKey("cldser") && pcfg.isKey("cldkey")) {
     serialNo = pcfg.getString("cldser", ""); boardKey = pcfg.getString("cldkey", "");
     approved = serialNo.length() && boardKey.length() == 32; if (approved) enrollSt = 3;
