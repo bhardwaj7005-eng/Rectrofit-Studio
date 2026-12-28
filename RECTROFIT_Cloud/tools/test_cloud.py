@@ -402,6 +402,16 @@ def user_token_tests(base, db, A, pw_admin):
     chk(A.post("/api/admin/user_set", {"id": sp["id"], "active": 0})["ok"], "jagah ke liye ek engineer disable")
     r = A.post("/api/admin/user_add", {"login": "oldway", "name": "Old Way", "role": "eng", "password": pe1}); chk(r.get("ok") and r["post"] == "Service Engineer", "purana tareeka (role eng) = default post", jd(r))
     chk(A.post("/api/admin/user_add", {"login": "aryan2", "name": "dup", "post_id": pf, "password": pe1})["_code"] == 400, "same login dobara nahi")
+    # --- 0.9.9.4: purana user (0.9.9.3 se pehle, password save nahi) = agle login par dikhe; khud badla tha = kabhi nahi ---
+    dbx(db, "UPDATE users SET pw_view=NULL, pw_by=NULL WHERE login IN ('oldway','aryan2')")
+    ul = {u["login"]: u for u in A.get("/api/admin/users")["list"]}; chk(ul["oldway"]["pw_view"] is None and ul["oldway"]["pw_by"] is None, "0.9.9.4: purana user = abhi nahi dikhta")
+    chk("next login" in A.req("/app.js")["_raw"].decode("utf-8", "replace"), "0.9.9.4: app.js 'next login' hint")
+    O = Cli(base); chk(O.post("/api/login", {"login": "OLDWAY", "password": pe1})["ok"], "0.9.9.4: purana user login")
+    u3 = [u for u in A.get("/api/admin/users")["list"] if u["login"] == "oldway"][0]; chk(u3["pw_view"] == pe1 and u3["pw_by"] == "admin", "0.9.9.4: login ke baad password list me", jd(u3))
+    E2 = Cli(base); chk(E2.post("/api/login", {"login": "aryan2", "password": pe1})["ok"], "0.9.9.4: aryan2 login")
+    u4 = [u for u in A.get("/api/admin/users")["list"] if u["login"] == "aryan2"][0]; chk(u4["pw_view"] is None, "0.9.9.4: jisne kabhi khud password badla = login par bhi nahi pakda", jd(u4))
+    chk(not dbx(db, "SELECT pw_view FROM users WHERE role='admin' AND pw_view IS NOT NULL"), "0.9.9.4: super admin ka password kabhi save nahi")
+    chk(pe1 not in jd(A.get("/api/admin/log")), "0.9.9.4: password log me nahi")
     chk(any("User added: Aryan Singh (aryan2) as Field Engineer (Service engineer access)" in x["what"] and "· IoT Manager" in x["who"] for x in A.get("/api/admin/log")["list"]), "log: kisne (naam · post) kisko kis post par banaya")
     # khud ko band / apna password nahi
     chk(A.post("/api/admin/user_set", {"id": me["id"], "active": 0})["_code"] == 400, "khud ko disable nahi")

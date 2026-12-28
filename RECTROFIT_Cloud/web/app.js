@@ -76,7 +76,7 @@ function upw(u) {
   if (u.me) return '<span class="small mu">yours — ⚙ My password</span>';
   if (u.pw_view) return '<details><summary class="small">👁 Show</summary><span class="mono">' + esc(u.pw_view) + '</span></details>';
   if (u.pw_by === 'user') return '<span class="small mu">Changed by the user — hidden.<br>Forgotten? 🔑 New password</span>';
-  return '<span class="small mu">Set before — not saved.<br>🔑 New password to see it</span>';
+  return '<span class="small mu">Shows after this user\'s next login<br>(or 🔑 New password now)</span>';
 }
 function pwForm() { return '<form data-form="mypw"><div class="row"><input name="old" type="password" placeholder="Current password" autocomplete="current-password" required><input name="new" type="password" placeholder="New password (8+)" minlength="8" maxlength="64" autocomplete="new-password" required><input name="new2" type="password" placeholder="Repeat new password" autocomplete="new-password" required><button class="pri">Change</button></div></form>'; }
 FORM.mypw = function (f) { var d = fdata(f); if (d.new !== d.new2) return toast('The two new passwords do not match', true); api('/api/me/password', { old: d.old, new: d.new }).then(function (r) { if (ok(r, '✔ Password changed')) f.reset(); }); };
