@@ -1,16 +1,40 @@
-# Render free plan 15 min bina request ke so jaata hai. Ye har 5 min portal ko ek chhota GET bhejta hai,
-# taaki wo jaagta rahe (office PC band ho tab bhi). Public repo = GitHub Actions free.
+# RECTROFIT Cloud ko jagaye rakho + khud theek karo.
+# - Har 5 min ping (Render free plan 15 min bina request ke so jaata hai).
+# - 3 baar (1 min gap) jawab na mile (jaise 502 "no-deploy") -> RECTROFIT_Cloud/.redeploy commit = Render auto-deploy.
+#   30 min me ek se zyada auto-redeploy nahi. Data MongoDB me rehta hai, deploy ke baad wapas aata hai.
+# - 45 din se repo me koi commit na ho to ek heartbeat commit (GitHub 60 din baad schedule band kar deta hai).
 name: keep-render-awake
 on:
   schedule:
     - cron: "*/5 * * * *"
   workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: keep-render-awake
+  cancel-in-progress: false
 jobs:
-  ping:
+  watch:
     runs-on: ubuntu-latest
-    timeout-minutes: 4
+    timeout-minutes: 10
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Ping RECTROFIT Cloud
+        id: ping
+        run: bash .github/scripts/render_watch.sh https://rectrofit-cloud.onrender.com/api/me
+      - name: Auto-redeploy if Render is not answering
+        if: steps.ping.outputs.ok == '0'
+        run: bash .github/scripts/redeploy_guard.sh
+      - name: Heartbeat (keep the schedule alive)
         run: |
-          code=$(curl -s -m 150 -o /dev/null -w "%{http_code}" https://rectrofit-cloud.onrender.com/api/me || true)
-          echo "RECTROFIT Cloud answered HTTP $code"
+          last=$(git log -1 --format=%ct); now=$(date +%s)
+          if [ $((now - last)) -gt $((45*86400)) ]; then
+            date -u +"%Y-%m-%dT%H:%M:%SZ" > .github/heartbeat
+            git add .github/heartbeat
+            git -c user.name="rectrofit-keepalive" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "auto: heartbeat (keeps the keep-alive schedule on)"
+            git pull -q --rebase && git push -q && echo "heartbeat pushed"
+          else
+            echo "repo active, no heartbeat needed"
+          fi
