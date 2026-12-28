@@ -114,10 +114,28 @@ def _ticker():
             log(f"last minute: {ok} request(s) sent to Render" + (f", {fail} failed" if fail else ""))
 
 
+def _keepalive():
+    """Render free plan 15 min bina request ke so jaata hai — har 5 min ek chhota GET, taaki jaagta rahe."""
+    while True:
+        c = _conn()
+        try:
+            c.request("GET", "/api/me", headers={"Host": T.netloc, "User-Agent": "RECTROFIT-relay-keepalive"})
+            r = c.getresponse()
+            r.read()
+            if r.status >= 500:
+                log(f"keep-alive: Render answered {r.status}")
+        except Exception as e:
+            log(f"keep-alive: Render not reachable: {type(e).__name__}: {str(e)[:100]}")
+        finally:
+            c.close()
+        time.sleep(300)
+
+
 def main():
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Relay)
     srv.daemon_threads = True
     threading.Thread(target=_ticker, daemon=True).start()
+    threading.Thread(target=_keepalive, daemon=True).start()
     log(f"RECTROFIT LAN relay: http://0.0.0.0:{PORT}  ->  {TARGET}   (window band = relay band)")
     try:
         srv.serve_forever()

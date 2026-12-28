@@ -1,0 +1,16 @@
+# Render free plan 15 min bina request ke so jaata hai. Ye har 5 min portal ko ek chhota GET bhejta hai,
+# taaki wo jaagta rahe (office PC band ho tab bhi). Public repo = GitHub Actions free.
+name: keep-render-awake
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Ping RECTROFIT Cloud
+        run: |
+          code=$(curl -s -m 150 -o /dev/null -w "%{http_code}" https://rectrofit-cloud.onrender.com/api/me || true)
+          echo "RECTROFIT Cloud answered HTTP $code"
