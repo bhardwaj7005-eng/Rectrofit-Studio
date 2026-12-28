@@ -387,6 +387,17 @@ def user_token_tests(base, db, A, pw_admin):
     E = Cli(base); chk(E.post("/api/login", {"login": "aryan2", "password": pe1})["ok"], "naya user login")
     m = E.get("/api/me")["user"]; chk(m["role"] == "eng" and m["post"] == "Field Engineer", "access post se = Service engineer, post dikhe", jd(m))
     chk(E.post("/api/admin/post_add", {"name": "Hack Post", "role": "admin"})["_code"] == 403 and E.get("/api/admin/users")["_code"] == 403, "engineer post / user nahi bana sakta")
+    # --- 0.9.9.3: Users list me password: super admin ka set kiya dikhe, user ne khud badla = chhupa, apna kabhi nahi ---
+    ul = {u["login"]: u for u in A.get("/api/admin/users")["list"]}
+    chk(ul["aryan2"]["pw_view"] == pe1 and ul["aryan2"]["pw_by"] == "admin", "0.9.9.3: admin ka set kiya password list me", jd(ul["aryan2"]))
+    chk(not [u for u in ul.values() if u["me"] and u.get("pw_view")], "0.9.9.3: super admin ko apna password list me nahi")
+    np1 = secrets.token_urlsafe(10); chk(E.post("/api/me/password", {"old": pe1, "new": np1})["ok"], "0.9.9.3: user ne apna password badla")
+    u2 = [u for u in A.get("/api/admin/users")["list"] if u["login"] == "aryan2"][0]; chk(u2["pw_view"] is None and u2["pw_by"] == "user", "0.9.9.3: user ka apna password = kisi ko nahi", jd(u2))
+    chk(np1 not in jd(A.get("/api/admin/users")) and np1 not in jd(A.get("/api/admin/log")), "0.9.9.3: user ka naya password kahin nahi")
+    chk(A.post("/api/admin/user_set", {"id": u2["id"], "password": pe1})["ok"], "0.9.9.3: admin ne naya password diya")
+    u2 = [u for u in A.get("/api/admin/users")["list"] if u["login"] == "aryan2"][0]; chk(u2["pw_view"] == pe1 and u2["pw_by"] == "admin", "0.9.9.3: naya password phir dikhe", jd(u2))
+    E = Cli(base); chk(E.post("/api/login", {"login": "aryan2", "password": pe1})["ok"], "0.9.9.3: naye password se login")
+    chk("function upw(" in A.req("/app.js")["_raw"].decode("utf-8", "replace"), "0.9.9.3: app.js password column")
     sp = [u for u in A.get("/api/admin/users")["list"] if u["role"] == "eng" and u["active"] and u["login"] != "aryan2"][0]
     chk(A.post("/api/admin/user_set", {"id": sp["id"], "active": 0})["ok"], "jagah ke liye ek engineer disable")
     r = A.post("/api/admin/user_add", {"login": "oldway", "name": "Old Way", "role": "eng", "password": pe1}); chk(r.get("ok") and r["post"] == "Service Engineer", "purana tareeka (role eng) = default post", jd(r))

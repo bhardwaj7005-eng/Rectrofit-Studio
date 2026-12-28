@@ -71,6 +71,13 @@ var DEFP = ['open', 'change', 'ota', 'code', 'warranty', 'qr'];      // purana s
 function canP(k) { return !!ME && (ME.role === 'admin' || (ME.perms || DEFP).indexOf(k) >= 0); }
 function mPerm(d, k) { return d.tok !== false && (d.perms || DEFP).indexOf(k) >= 0; }      // machine page: token se khula + post me tick
 function engExtra() { return !!ME && ME.role !== 'admin' && (canP('all') || canP('token') || canP('boards')); }
+// 0.9.9.3: Users list — password jo super admin ne set kiya (👁 dabao = dikhe); user ne khud badla = kisi ko nahi dikhta
+function upw(u) {
+  if (u.me) return '<span class="small mu">yours — ⚙ My password</span>';
+  if (u.pw_view) return '<details><summary class="small">👁 Show</summary><span class="mono">' + esc(u.pw_view) + '</span></details>';
+  if (u.pw_by === 'user') return '<span class="small mu">Changed by the user — hidden.<br>Forgotten? 🔑 New password</span>';
+  return '<span class="small mu">Set before — not saved.<br>🔑 New password to see it</span>';
+}
 function pwForm() { return '<form data-form="mypw"><div class="row"><input name="old" type="password" placeholder="Current password" autocomplete="current-password" required><input name="new" type="password" placeholder="New password (8+)" minlength="8" maxlength="64" autocomplete="new-password" required><input name="new2" type="password" placeholder="Repeat new password" autocomplete="new-password" required><button class="pri">Change</button></div></form>'; }
 FORM.mypw = function (f) { var d = fdata(f); if (d.new !== d.new2) return toast('The two new passwords do not match', true); api('/api/me/password', { old: d.old, new: d.new }).then(function (r) { if (ok(r, '✔ Password changed')) f.reset(); }); };
 
@@ -636,17 +643,17 @@ function loadEngs() {
       CHG.upost();
     }
     $('engList').innerHTML = '<p class="small mu">Active: ' + r.admin_active + ' / ' + r.max_admin + ' super admin · ' + r.eng_active + ' / ' + r.max_eng + ' service engineers</p>' +
-      '<table><tr><th>Name · Post</th><th>Login ID</th><th>Post</th><th>Phone</th><th>Status</th><th>Last login</th><th></th></tr>' + r.list.map(function (u) {
+      '<table><tr><th>Name · Post</th><th>Login ID</th><th>Password</th><th>Post</th><th>Phone</th><th>Status</th><th>Last login</th><th></th></tr>' + r.list.map(function (u) {
         var adm = u.role === 'admin', same = PL.filter(function (p) { return p.role === u.role; });
         var acts = (u.me ? '<span class="small mu">(you) — own password under ⚙ My password</span> ' :
           '<button class="sm" data-act="utog" data-id="' + u.id + '">' + (u.active ? 'Disable' : 'Enable') + '</button> <button class="sm" data-act="uopen" data-id="' + u.id + '" data-w="pw">🔑 New password</button> ') +
           '<button class="sm" data-act="uopen" data-id="' + u.id + '" data-w="post">🏷 Change post</button>';
-        return '<tr' + (u.active ? '' : ' style="opacity:.6"') + '><td><b>' + esc(u.name) + '</b>' + (u.me ? ' <span class="small mu">(you)</span>' : '') + '<br><span class="small mu">' + esc(u.post) + '</span></td><td class="mono">' + esc(u.login) + '</td><td>' + postTag(u.post, u.role) + '<br><span class="small mu">' + accName(u.role) + '</span></td><td>' + esc(u.phone || '') + '</td>' +
+        return '<tr' + (u.active ? '' : ' style="opacity:.6"') + '><td><b>' + esc(u.name) + '</b>' + (u.me ? ' <span class="small mu">(you)</span>' : '') + '<br><span class="small mu">' + esc(u.post) + '</span></td><td class="mono">' + esc(u.login) + '</td><td>' + upw(u) + '</td><td>' + postTag(u.post, u.role) + '<br><span class="small mu">' + accName(u.role) + '</span></td><td>' + esc(u.phone || '') + '</td>' +
           '<td>' + (u.active ? '<span class="st-green">Active</span>' : '<span class="st-red">Disabled</span>') + '</td><td>' + fdt(u.last_login) + '</td><td style="white-space:nowrap">' + acts + '</td></tr>' +
-          '<tr id="uf_post' + u.id + '" style="display:none"><td colspan="7"><form data-form="uset" data-id="' + u.id + '" data-w="post" class="row"><label class="small"><b>New post</b> <select name="post_id">' +
+          '<tr id="uf_post' + u.id + '" style="display:none"><td colspan="8"><form data-form="uset" data-id="' + u.id + '" data-w="post" class="row"><label class="small"><b>New post</b> <select name="post_id">' +
             same.map(function (p) { return '<option value="' + p.id + '"' + (p.id === u.post_id ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('') + '</select></label>' +
             '<button class="pri sm">Save post</button><span class="small mu">' + (adm ? 'The super admin can move only to another Super admin post.' : 'Only Service engineer posts (one super admin is allowed).') + ' Shows at once, no new login.</span></form></td></tr>' +
-          (u.me ? '' : '<tr id="uf_pw' + u.id + '" style="display:none"><td colspan="7"><form data-form="uset" data-id="' + u.id + '" data-w="pw" class="row"><input name="password" type="password" placeholder="New password for ' + esc(u.login) + ' (8+)" minlength="8" maxlength="64" autocomplete="new-password" required>' +
+          (u.me ? '' : '<tr id="uf_pw' + u.id + '" style="display:none"><td colspan="8"><form data-form="uset" data-id="' + u.id + '" data-w="pw" class="row"><input name="password" type="password" placeholder="New password for ' + esc(u.login) + ' (8+)" minlength="8" maxlength="64" autocomplete="new-password" required>' +
             '<button class="pri sm">Save</button><span class="small mu">The user is logged out at once and must log in with the new password.</span></form></td></tr>');
       }).join('') + '</table>';
   });

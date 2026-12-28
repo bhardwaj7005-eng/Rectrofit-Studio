@@ -19,7 +19,8 @@ import os, sys, json, time, sqlite3, hashlib, hmac, secrets, threading, re, math
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "0.9.9.2-demo"   # 0.9.9.2: U3.3 — board par (Studio LAN / USB) kiya badlav = yahan Approvals me; U3.3+ firmware me portal-link nishaan zaroori; U3.3 board ko purana firmware nahi
+VERSION = "0.9.9.3-demo"   # 0.9.9.3: Users list me password (👁) — jo super admin ne set kiya, jab tak user khud na badle (user ka apna = kisi ko nahi)
+# 0.9.9.2: U3.3 — board par (Studio LAN / USB) kiya badlav = yahan Approvals me; U3.3+ firmware me portal-link nishaan zaroori; U3.3 board ko purana firmware nahi
 # 0.9.9.1: DEPLOY — HTTPS proxy (Caddy) ke peeche RF_TRUST_PROXY=1 = asli client IP X-Forwarded-For se (rate-limit / log sahi), deploy\ package · 0.9.9: ACCESS TICKS post par (engineer default auto-tick, super admin badle; extra: sab machines, bina approval, token, naye board) · 0.9.8.2: serial wapas RF26-000016 (sirf number; date/time history me) · 0.9.8.1: default post "IoT Engineer" (Service engineer access) · 0.9.8: POST (pad) — super admin pehle post banaye (naam + access), user banate waqt post chuno, naam ke saath post har jagah; super admin sirf EK · 0.9.7: 🗑 token hatao (board wapas stock) + 👥 Users tab (role dropdown: Super admin / Service engineer) + naya serial me date (RF261224-013) · 0.9.6: engineer seedha .ino upload -> portal isi PC par arduino-cli se compile (safe #include check) -> super admin code-diff dekh kar approve · 0.9.5: engineer machine page se apni .bin (Arduino Export Compiled Binary) upload -> super admin Approve = portal khud sign + OTA · 0.9.4: U3.2 LAN watchdog "nrst" = log "LAN froze — Ethernet restarted by itself" · 0.9.3: OTA ✅ sirf jab board 3 min chal kar naya firmware pakka kare (pehle band = rollback, saaf likha); list me har board ki aakhri OTA · 0.9.2: I/O jig test (F1.5) — approve + label sirf PASS ke baad; ↩ Undo reject ·0.9.1: Studio password khud portal se (factory key) · 0.9: har board ka apna password (F1.4) + password label · 0.8.1: label seedha TSC (TSPL) · 0.2: asli U2.6 board — aadha laga / board ka mana, setting list chapti, cloud keys sirf Studio se
                          # 0.3: Studio jaisa view (Setup + Live 2 s) + signed cloud OTA (U2.7) + purana page = "F5 karo"
                          # 0.4: FACTORY firmware (F1.0): naya board self-test -> portal approval -> serial + key -> apne aap universal OTA; QR label (TSC); MAC se tracing
@@ -97,7 +98,7 @@ for _t, _c in (("boards", "cfg_raw TEXT"), ("boards", "live TEXT"), ("boards", "
                ("enroll", "lock INTEGER DEFAULT 0"), ("enroll", "usblock INTEGER"), ("enroll", "lockerr TEXT"), ("enroll", "lock_at INTEGER"),
                ("boards", "bpw TEXT"), ("boards", "bpw_at INTEGER"),
                ("enroll", "io TEXT"), ("enroll", "ioreq INTEGER"), ("enroll", "ioreq_by TEXT"), ("enroll", "ioreq_at INTEGER"),
-               ("fw_req", "kind TEXT DEFAULT 'bin'"), ("fw_req", "src TEXT"), ("fw_req", "err TEXT"), ("users", "post_id INTEGER"), ("posts", "perms TEXT")):     # purane DB me naye column (0.8: USB lock; 0.9: har board ka apna password; 0.9.2: I/O jig test)
+               ("fw_req", "kind TEXT DEFAULT 'bin'"), ("fw_req", "src TEXT"), ("fw_req", "err TEXT"), ("users", "post_id INTEGER"), ("posts", "perms TEXT"), ("users", "pw_view TEXT"), ("users", "pw_by TEXT")):     # purane DB me naye column (0.8: USB lock; 0.9: har board ka apna password; 0.9.2: I/O jig test)
     try: CON.execute(f"ALTER TABLE {_t} ADD COLUMN {_c}")
     except sqlite3.OperationalError: pass
 CON.execute("UPDATE boards SET warranty_start=first_online, warranty_by='automatic (up to 0.4: first online)' "
@@ -290,7 +291,7 @@ def r_setup(c):
     with LOCK:
         need(not q1("SELECT 1 FROM users"), "Super admin already exists — please log in", 403)
         lg = txt(c.body.get("login"), 32); need(LOGIN_RE.match(lg), "Login ID: 3-32 characters (A-Z a-z 0-9 . _ -)"); pw_rule(c.body.get("password"))
-        uid = ex("INSERT INTO users(login,name,phone,role,pw,created,post_id) VALUES(?,?,?,?,?,?,?)", lg, txt(c.body.get("name"), 40) or lg, "", "admin", pw_hash(c.body["password"]), c.t, first_post("admin"))
+        uid = ex("INSERT INTO users(login,name,phone,role,pw,created,post_id,pw_by) VALUES(?,?,?,?,?,?,?,'user')", lg, txt(c.body.get("name"), 40) or lg, "", "admin", pw_hash(c.body["password"]), c.t, first_post("admin"))
     log(lg, "", "user", "Super admin created")
     return {"ok": True, "_cookie": sess_new(uid)}
 
@@ -321,7 +322,7 @@ def r_logout(c):
 @route("POST", "/api/me/password", "any")
 def r_mypw(c):
     need(pw_ok(c.body.get("old") or "", c.user["pw"]), "Old password is wrong"); pw_rule(c.body.get("new"))
-    ex("UPDATE users SET pw=? WHERE id=?", pw_hash(c.body["new"]), c.user["id"]); ex("DELETE FROM sessions WHERE uid=? AND sh<>?", c.user["id"], c.sess["sh"])
+    ex("UPDATE users SET pw=?, pw_view=NULL, pw_by='user' WHERE id=?", pw_hash(c.body["new"]), c.user["id"]); ex("DELETE FROM sessions WHERE uid=? AND sh<>?", c.user["id"], c.sess["sh"])
     log(c.user["login"], "", "user", "changed own password"); return {"ok": True}
 
 # ---------- board (device) ----------
@@ -799,8 +800,9 @@ POST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 .&()/_-]{1,39}$")
 
 @route("GET", "/api/admin/users", "admin")
 def r_users(c):
-    rows = q("SELECT id,login,name,phone,role,active,created,last_login,post_id FROM users ORDER BY active DESC, CASE role WHEN 'admin' THEN 0 ELSE 1 END, name")
-    return {"ok": True, "list": [dict(r, me=r["id"] == c.user["id"], role_name=ROLES.get(r["role"], r["role"]), post=post_name(r)) for r in rows],
+    rows = q("SELECT id,login,name,phone,role,active,created,last_login,post_id,pw_view,pw_by FROM users ORDER BY active DESC, CASE role WHEN 'admin' THEN 0 ELSE 1 END, name")
+    return {"ok": True, "list": [dict(r, me=r["id"] == c.user["id"], role_name=ROLES.get(r["role"], r["role"]), post=post_name(r),
+                                      pw_view=None if r["id"] == c.user["id"] else r["pw_view"]) for r in rows],     # 0.9.9.3: sirf super admin (route), apna kabhi nahi
             "posts": post_list(), "roles": [{"id": k, "name": v} for k, v in ROLES.items()], "max_eng": MAX_ENG, "max_admin": MAX_ADMIN,
             "perm_defs": [{"k": k, "name": n, "def": d} for k, n, d in PERMS],
             "eng_active": eng_active_n(), "admin_active": admin_active_n()}
@@ -856,7 +858,7 @@ def r_user_add(c):
         if role == "admin": need(admin_active_n() < MAX_ADMIN, "Only one super admin is allowed — choose a post with Service engineer access")
         else: need(eng_active_n() < MAX_ENG, f"Maximum {MAX_ENG} active service engineers — disable one first")
         need(not q1("SELECT 1 FROM users WHERE login=?", lg), "This login ID already exists")
-        uid = ex("INSERT INTO users(login,name,phone,role,pw,created,post_id) VALUES(?,?,?,?,?,?,?)", lg, name, phone, role, pw_hash(c.body["password"]), c.t, pid)
+        uid = ex("INSERT INTO users(login,name,phone,role,pw,created,post_id,pw_view,pw_by) VALUES(?,?,?,?,?,?,?,?,'admin')", lg, name, phone, role, pw_hash(c.body["password"]), c.t, pid, str(c.body["password"]))
     pn = (q1("SELECT name FROM posts WHERE id=?", pid) or {"name": ROLES[role]})["name"]
     log(uname(c), "", "user", f"User added: {name} ({lg}) as {pn} ({ROLES[role]} access)"); return {"ok": True, "id": uid, "post": pn}
 
@@ -881,7 +883,7 @@ def r_user_set(c):
         if u["role"] == "admin" and u["active"] and act == 0: need(admin_active_n() > 1, "At least one active super admin must remain")
         if np and np["id"] != u["post_id"]: ex("UPDATE users SET post_id=? WHERE id=?", np["id"], uid); what.append(f"post {post_name(u)} → {np['name']}")
         if act is not None and act != u["active"]: ex("UPDATE users SET active=? WHERE id=?", act, uid); what.append("enabled" if act else "disabled")
-        if c.body.get("password"): ex("UPDATE users SET pw=?, bad=0, lock_until=0 WHERE id=?", pw_hash(c.body["password"]), uid); what.append("new password")
+        if c.body.get("password"): ex("UPDATE users SET pw=?, bad=0, lock_until=0, pw_view=?, pw_by='admin' WHERE id=?", pw_hash(c.body["password"]), str(c.body["password"]), uid); what.append("new password")
         if c.body.get("name"): ex("UPDATE users SET name=? WHERE id=?", txt(c.body["name"], 40), uid); what.append("name")
         if "phone" in c.body: ex("UPDATE users SET phone=? WHERE id=?", re.sub(r"[^\d+]", "", str(c.body["phone"] or ""))[:16], uid); what.append("phone")
         if act == 0 or c.body.get("password"): ex("DELETE FROM sessions WHERE uid=?", uid)     # dobara login kare (band / naya password); post badli = turant dikhe, login nahi
@@ -902,7 +904,7 @@ def r_eng_add(c):
     with LOCK:
         need(eng_active_n() < MAX_ENG, f"Maximum {MAX_ENG} service engineers — disable one first")
         need(not q1("SELECT 1 FROM users WHERE login=?", lg), "This login ID already exists")
-        ex("INSERT INTO users(login,name,phone,role,pw,created,post_id) VALUES(?,?,?,?,?,?,?)", lg, name, phone, "eng", pw_hash(c.body["password"]), c.t, first_post("eng"))
+        ex("INSERT INTO users(login,name,phone,role,pw,created,post_id,pw_view,pw_by) VALUES(?,?,?,?,?,?,?,?,'admin')", lg, name, phone, "eng", pw_hash(c.body["password"]), c.t, first_post("eng"), str(c.body["password"]))
     log(uname(c), "", "user", f"Engineer added: {name} ({lg})"); return {"ok": True}
 
 @route("POST", "/api/admin/engineer_set", "admin")
@@ -915,7 +917,7 @@ def r_eng_set(c):
             ex("UPDATE users SET active=? WHERE id=?", a, u["id"]); what.append("enabled" if a else "disabled")
             if not a: ex("DELETE FROM sessions WHERE uid=?", u["id"])
         if c.body.get("password"):
-            pw_rule(c.body["password"]); ex("UPDATE users SET pw=?, bad=0, lock_until=0 WHERE id=?", pw_hash(c.body["password"]), u["id"])
+            pw_rule(c.body["password"]); ex("UPDATE users SET pw=?, bad=0, lock_until=0, pw_view=?, pw_by='admin' WHERE id=?", pw_hash(c.body["password"]), str(c.body["password"]), u["id"])
             ex("DELETE FROM sessions WHERE uid=?", u["id"]); what.append("new password")
         if c.body.get("name"): ex("UPDATE users SET name=? WHERE id=?", txt(c.body["name"], 40), u["id"]); what.append("name")
         if "phone" in c.body: ex("UPDATE users SET phone=? WHERE id=?", re.sub(r"[^\d+]", "", str(c.body["phone"] or ""))[:16], u["id"]); what.append("phone")
