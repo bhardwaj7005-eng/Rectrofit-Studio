@@ -229,7 +229,7 @@ var LICT = 0, LICSIG = '';
 function loadLic() {
   api('/api/admin/lic').then(function (r) {
     if (!r.ok || TAB !== 'lic' || !$('licBody')) return;
-    var sig = JSON.stringify([r.key, r.list.map(function (x) { return [x.id, x.status, x.seen, x.pc]; }), (r.keys || []).map(function (x) { return [x.id, x.used, x.st]; })]);
+    var sig = JSON.stringify([r.key, r.list.map(function (x) { return [x.id, x.status, x.seen, x.pc, x.ping, JSON.stringify(x.stats || {}), x.mname, x.mid]; }), (r.keys || []).map(function (x) { return [x.id, x.used, x.st]; })]);
     if (sig === LICSIG) return;
     if (document.activeElement && /^lic(Req|Pc|Kpc)$/.test(document.activeElement.id || '')) return;      // likhte waqt form dobara na bane
     LICSIG = sig; paintLic(r);
@@ -262,15 +262,22 @@ function paintLic(r) {
     '<p class="mu small">The customer reads the request code from the "Activation required" window; you type it here and send the activation code back (WhatsApp / mail).</p>' +
     '<div class="row"><input id="licReq" placeholder="ABCD-EFGH-IJKL-MNOP" style="width:230px;text-transform:uppercase" maxlength="24"><input id="licPc" placeholder="Customer / PC name (for your list)" style="width:260px" maxlength="40">' +
     '<button data-act="licmake"' + (r.key ? '' : ' disabled') + '>Make activation code</button></div><div id="licOut" style="margin-top:8px"></div></details></div>';
-  h += '<div class="panel"><h3>📋 All PCs (' + rest.length + ')</h3>' + (rest.length ? '<table><tr><th>Request code</th><th>PC name</th><th>Status</th><th>By</th><th>When</th><th>Last seen</th><th>Activation code</th><th></th></tr>' + rest.map(function (x) {
-    return '<tr><td><span class="tok" style="font-size:13px;padding:2px 8px;letter-spacing:1px;white-space:nowrap">' + esc(x.req) + '</span></td><td>' + esc(x.pc || '-') + '</td><td>' + (x.status === 'approved' ? '<b style="color:#16a34a">Activated</b>' : '<b style="color:#dc2626">Rejected</b>') + '</td><td class="small">' + esc(x.by) +
+  h += '<div class="panel"><h3>📋 All PCs (' + rest.length + ')</h3>' + (rest.length ? '<table><tr><th>Request code</th><th>PC name</th><th>Status</th><th>Machine · today</th><th>By</th><th>When</th><th>Last seen</th><th>Activation code</th><th></th></tr>' + rest.map(function (x) {
+    var st = x.stats || {}, live = x.ping && r.t - x.ping < 150, today = new Date(r.t * 1000).toISOString().slice(0, 10), now = st.day === today || (live && !st.day);
+    var mac = (x.ping ? '<span style="color:' + (live ? '#16a34a' : '#94a3b8') + '">●</span> ' + (live ? '<b>Running</b>' : 'Off') + (x.mname || x.mid ? ' · ' + esc(x.mname || '-') + (x.mid ? ' (' + esc(x.mid) + ')' : '') : '') +
+      '<div class="small mu">' + (now ? 'Today: <b>' + (st.n || 0) + '</b> tests · <span style="color:#16a34a">OK ' + (st.ok || 0) + '</span> · <span style="color:#dc2626">NG ' + (st.ng || 0) + '</span>' +
+        (st.last ? ' · last ' + st.last + ' ' + esc(st.unit || '') + (st.lst && st.lst !== '---' ? ' ' + esc(st.lst) : '') : '') : 'No test today') + '</div>' : '<span class="mu small">no report yet</span>');
+    return '<tr><td><span class="tok" style="font-size:13px;padding:2px 8px;letter-spacing:1px;white-space:nowrap">' + esc(x.req) + '</span></td><td>' + esc(x.pc || '-') + '</td><td>' + (x.status === 'approved' ? '<b style="color:#16a34a">Activated</b>' : x.status === 'blocked' ? '<b style="color:#dc2626">Blocked</b>' : '<b style="color:#dc2626">Rejected</b>') + '</td><td>' + mac + '</td><td class="small">' + esc(x.by) +
       '</td><td>' + ago(x.dec_at, r.t) + '</td><td>' + ago(x.seen, r.t) + '</td><td>' + (x.code ? licCode(x) : '-') + '</td><td>' + (x.status === 'rejected' ? '<button class="ok sm" data-act="licok" data-id="' + x.id + '"' + (r.key ? '' : ' disabled') + '>Approve</button> ' : '') +
+      (x.status === 'blocked' ? '<button class="ok sm" data-act="licok" data-id="' + x.id + '"' + (r.key ? '' : ' disabled') + '>Unblock</button> ' : '') +
+      (x.status === 'approved' ? '<button class="bad sm" data-act="licblock" data-id="' + x.id + '" data-q="' + esc(x.pc || x.req) + '">Block</button> ' : '') +
       '<button class="bad sm" data-act="licdel" data-id="' + x.id + '" data-q="' + esc(x.req) + '">Remove</button></td></tr>';
-  }).join('') + '</table><p class="mu small">An activation code works only on the one PC it was made for. "Remove" only clears this list entry — a PC that is already activated keeps working.</p>' : '<div class="mu">No PC yet.</div>') + '</div>';
+  }).join('') + '</table><p class="mu small">An activation code works only on the one PC it was made for. <b>Block</b> switches the program off on that PC within about a minute (the PC must have internet; a PC that is kept offline goes on working). <b>Unblock</b> lets it activate again. "Remove" only clears this list entry — a PC that is already activated keeps working.</p>' : '<div class="mu">No PC yet.</div>') + '</div>';
   $('licBody').innerHTML = h;
 }
 ACT.licok = function (el) { api('/api/admin/lic_decide', { id: +el.dataset.id, ok: true }).then(function (r) { if (ok(r, 'Approved — that PC activates itself within a few seconds')) { LICSIG = ''; loadLic(); loadBoards(); } }); };
 ACT.licno = function (el) { if (!confirm('Reject this activation request?')) return; api('/api/admin/lic_decide', { id: +el.dataset.id, ok: false }).then(function (r) { if (ok(r, 'Rejected')) { LICSIG = ''; loadLic(); loadBoards(); } }); };
+ACT.licblock = function (el) { if (!confirm('Block ' + el.dataset.q + '?\nThe program on that PC stops within about a minute and asks for activation again.')) return; api('/api/admin/lic_decide', { id: +el.dataset.id, block: true }).then(function (r) { if (ok(r, 'Blocked — the program on that PC stops within about a minute')) { LICSIG = ''; loadLic(); loadBoards(); } }); };
 ACT.licdel = function (el) { if (!confirm('Remove ' + el.dataset.q + ' from the list?')) return; api('/api/admin/lic_del', { id: +el.dataset.id }).then(function (r) { if (ok(r, 'Removed')) { LICSIG = ''; loadLic(); loadBoards(); } }); };
 ACT.licmake = function () {
   api('/api/admin/lic_make', { req: $('licReq').value, pc: $('licPc').value }).then(function (r) {
