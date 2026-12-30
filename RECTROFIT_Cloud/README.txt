@@ -379,3 +379,9 @@ GUPT KEY: Render dashboard -> Environment -> RF_LIC_KEY = owner-licence-tool\pri
   Ye key GitHub me KABHI nahi daalni. Key na ho to request aati rahengi par Approve / code banana band rahega.
   Apne PC par portal chalao to key yahan bhi rakh sakte ho: RECTROFIT\_LIC_KEY\lic_private.key
 Test: python tools\test_lic.py <private_key.txt ka path>
+
+---- 0.9.9.6: LICENCE NUMBER (sabse aasaan tareeka) ----
+"Software licences" tab -> "New licence number": sirf PC / customer ka naam likho -> "Generate licence number".
+Number (HT-XXXXX-XXXXX-XXXXX) customer ko do -> wo "Activation required" window me likh kar "Activate" dabaye (PC par ek baar internet chahiye).
+Ek number = ek PC. Doosre PC par wahi number "already used" bolega. Wahi PC dobara daale to chal jaata hai.
+Bina use hua number "Remove" karne par band ho jaata hai.

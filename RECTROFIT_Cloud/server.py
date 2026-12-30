@@ -19,7 +19,7 @@ import os, sys, json, time, sqlite3, hashlib, hmac, secrets, threading, re, math
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "0.9.9.5-demo"   # 0.9.9.5: Software licences tab — Itsybizz Hardness Tester (PC program) ka activation code yahin se (rflic.py, RF_LIC_KEY). # 0.9.9.4: purane users (0.9.9.3 se pehle bane) ka password agle login par list me aa jaata hai — sirf agar user ne kabhi khud nahi badla (log me "changed own password" nahi)
+VERSION = "0.9.9.6-demo"   # 0.9.9.6: licence number (sirf PC ka naam -> number apne aap; ek number = ek PC). 0.9.9.5: Software licences tab — Itsybizz Hardness Tester (PC program) ka activation code yahin se (rflic.py, RF_LIC_KEY). # 0.9.9.4: purane users (0.9.9.3 se pehle bane) ka password agle login par list me aa jaata hai — sirf agar user ne kabhi khud nahi badla (log me "changed own password" nahi)
 # 0.9.9.3: Users list me password (👁) — jo super admin ne set kiya, jab tak user khud na badle (user ka apna = kisi ko nahi)
 # 0.9.9.2: U3.3 — board par (Studio LAN / USB) kiya badlav = yahan Approvals me; U3.3+ firmware me portal-link nishaan zaroori; U3.3 board ko purana firmware nahi
 # 0.9.9.1: DEPLOY — HTTPS proxy (Caddy) ke peeche RF_TRUST_PROXY=1 = asli client IP X-Forwarded-For se (rate-limit / log sahi), deploy\ package · 0.9.9: ACCESS TICKS post par (engineer default auto-tick, super admin badle; extra: sab machines, bina approval, token, naye board) · 0.9.8.2: serial wapas RF26-000016 (sirf number; date/time history me) · 0.9.8.1: default post "IoT Engineer" (Service engineer access) · 0.9.8: POST (pad) — super admin pehle post banaye (naam + access), user banate waqt post chuno, naam ke saath post har jagah; super admin sirf EK · 0.9.7: 🗑 token hatao (board wapas stock) + 👥 Users tab (role dropdown: Super admin / Service engineer) + naya serial me date (RF261224-013) · 0.9.6: engineer seedha .ino upload -> portal isi PC par arduino-cli se compile (safe #include check) -> super admin code-diff dekh kar approve · 0.9.5: engineer machine page se apni .bin (Arduino Export Compiled Binary) upload -> super admin Approve = portal khud sign + OTA · 0.9.4: U3.2 LAN watchdog "nrst" = log "LAN froze — Ethernet restarted by itself" · 0.9.3: OTA ✅ sirf jab board 3 min chal kar naya firmware pakka kare (pehle band = rollback, saaf likha); list me har board ki aakhri OTA · 0.9.2: I/O jig test (F1.5) — approve + label sirf PASS ke baad; ↩ Undo reject ·0.9.1: Studio password khud portal se (factory key) · 0.9: har board ka apna password (F1.4) + password label · 0.8.1: label seedha TSC (TSPL) · 0.2: asli U2.6 board — aadha laga / board ka mana, setting list chapti, cloud keys sirf Studio se
@@ -96,6 +96,7 @@ CREATE INDEX IF NOT EXISTS fwreq_st ON fw_req(status, id);
 CREATE TABLE IF NOT EXISTS posts(id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL COLLATE NOCASE, role TEXT NOT NULL, created INTEGER, by_name TEXT);
 CREATE TABLE IF NOT EXISTS lic(id INTEGER PRIMARY KEY, req TEXT UNIQUE NOT NULL, pc TEXT, app TEXT, ver TEXT, ip TEXT, at INTEGER, seen INTEGER, status TEXT,
   code TEXT, dec_by TEXT, dec_at INTEGER, note TEXT);
+CREATE TABLE IF NOT EXISTS lic_keys(id INTEGER PRIMARY KEY, k TEXT UNIQUE NOT NULL, pc TEXT, at INTEGER, by_name TEXT, used_req TEXT, used_at INTEGER, used_pc TEXT, used_ip TEXT);
 """)
 for _t, _c in (("boards", "cfg_raw TEXT"), ("boards", "live TEXT"), ("boards", "live_at INTEGER"), ("boards", "live_until INTEGER DEFAULT 0"), ("boards", "safe INTEGER"),
                ("boards", "warranty_start INTEGER"), ("boards", "warranty_by TEXT"), ("enroll", "fault TEXT"), ("enroll", "ferr TEXT"),
@@ -1389,7 +1390,57 @@ def r_lic_request(c):
 @route("GET", "/api/admin/lic", "admin")
 def r_lic_list(c):
     return {"ok": True, "key": lic_secret() is not None, "t": c.t,
-            "list": [lic_view(r) for r in q("SELECT * FROM lic ORDER BY (status='pending') DESC, id DESC LIMIT 500")]}
+            "list": [lic_view(r) for r in q("SELECT * FROM lic ORDER BY (status='pending') DESC, id DESC LIMIT 500")],
+            "keys": [lic_key_view(r) for r in q("SELECT * FROM lic_keys ORDER BY id DESC LIMIT 500")]}
+
+# 0.9.9.6 (user): LICENCE NUMBER — super admin sirf PC ka naam likhe -> portal ek number (HT-XXXXX-XXXXX-XXXXX) khud banaye.
+# Customer wo number program me likhta hai -> program number + apna request code bhejta hai -> number usi PEHLE PC se bandh jaata hai
+# (ek number = ek PC; doosre PC par "already used"). Wahi PC dobara maange to wahi code milta hai (Windows dobara daalne par kaam aaye).
+LIC_ABC = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"        # bina I O 0 1 — phone par bolne / padhne me galti na ho
+def lic_key_show(k): return "HT-" + "-".join(k[2:][i:i + 5] for i in range(0, 15, 5))
+def lic_key_view(r):
+    return {"id": r["id"], "key": lic_key_show(r["k"]), "pc": r["pc"] or "", "at": r["at"], "by": r["by_name"] or "", "used": bool(r["used_req"]),
+            "req": rflic.req_show(r["used_req"]) if r["used_req"] else "", "used_at": r["used_at"], "used_pc": r["used_pc"] or ""}
+
+@route("POST", "/api/admin/lic_key_new", "admin")
+def r_lic_key_new(c):
+    pc = txt(c.body.get("pc"), 40); need(pc, "Enter the PC / customer name")
+    need(lic_secret() is not None, LIC_NO_KEY, 409)
+    k = "HT" + "".join(secrets.choice(LIC_ABC) for _ in range(15))
+    kid = ex("INSERT INTO lic_keys(k,pc,at,by_name) VALUES(?,?,?,?)", k, pc, c.t, uname(c))
+    log(uname(c), "", "licence", f"Licence number created for PC '{pc}'")          # number khud log me nahi
+    return {"ok": True, "key": lic_key_view(q1("SELECT * FROM lic_keys WHERE id=?", kid))}
+
+@route("POST", "/api/admin/lic_key_del", "admin")
+def r_lic_key_del(c):
+    r = q1("SELECT * FROM lic_keys WHERE id=?", c.body.get("id")); need(r, "Licence number not found", 404)
+    ex("DELETE FROM lic_keys WHERE id=?", r["id"])
+    log(uname(c), "", "licence", f"Licence number removed (PC '{r['pc'] or '-'}', {'was used' if r['used_req'] else 'never used — it no longer works'})")
+    return {"ok": True}
+
+@route("POST", "/api/lic/redeem", "enroll")
+def r_lic_redeem(c):
+    enroll_rl(c.ip, c.t)
+    k = rflic.clean(c.body.get("key")); req = rflic.clean(c.body.get("req"))
+    need(rflic.req_ok(req), "Invalid request code"); need(len(k) == 17 and k.startswith("HT"), "This licence number is not valid", 404)
+    wpc = txt(c.body.get("pc"), 40)
+    with LOCK:
+        r = q1("SELECT * FROM lic_keys WHERE k=?", k)
+        if not r:
+            enroll_rl(c.ip, c.t, new=True)          # galat number ki ginti (andaza lagane wale ko roko)
+            raise ApiErr("This licence number is not valid", 404)
+        need(not r["used_req"] or r["used_req"] == req, "This licence number is already used on another PC", 409)
+        sk = lic_secret(); need(sk is not None, "The portal cannot make codes right now - contact the company", 503)
+        code = rflic.make_code(sk, req)
+        if not r["used_req"]:
+            ex("UPDATE lic_keys SET used_req=?, used_at=?, used_pc=?, used_ip=? WHERE id=?", req, c.t, wpc, c.ip, r["id"])
+            by = f"licence number ({r['by_name'] or '-'})"; note = f"Windows name: {wpc}" if wpc else ""
+            old = q1("SELECT id FROM lic WHERE req=?", req)
+            if old: ex("UPDATE lic SET status='approved', code=?, dec_by=?, dec_at=?, pc=?, seen=?, ip=?, note=? WHERE id=?", code, by, c.t, r["pc"], c.t, c.ip, note, old["id"])
+            else: ex("INSERT INTO lic(req,pc,app,ver,ip,at,seen,status,code,dec_by,dec_at,note) VALUES(?,?,?,?,?,?,?,'approved',?,?,?,?)",
+                     req, r["pc"], txt(c.body.get("app"), 40) or "hardness-tester", txt(c.body.get("ver"), 20), c.ip, c.t, c.t, code, by, c.t, note)
+            log("", "", "licence", f"Licence number for PC '{r['pc'] or '-'}' used by {rflic.req_show(req)} (Windows name '{wpc or '-'}', {c.ip})")
+    return {"ok": True, "status": "approved", "code": code}
 
 @route("POST", "/api/admin/lic_decide", "admin")
 def r_lic_decide(c):
