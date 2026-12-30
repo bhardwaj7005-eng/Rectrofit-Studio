@@ -19,7 +19,7 @@ import os, sys, json, time, sqlite3, hashlib, hmac, secrets, threading, re, math
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "0.9.9.6-demo"   # 0.9.9.6: licence number (sirf PC ka naam -> number apne aap; ek number = ek PC). 0.9.9.5: Software licences tab — Itsybizz Hardness Tester (PC program) ka activation code yahin se (rflic.py, RF_LIC_KEY). # 0.9.9.4: purane users (0.9.9.3 se pehle bane) ka password agle login par list me aa jaata hai — sirf agar user ne kabhi khud nahi badla (log me "changed own password" nahi)
+VERSION = "0.9.9.7-demo"   # 0.9.9.7: licence number daalne par bhi super admin ka Approve zaroori. 0.9.9.6: licence number (sirf PC ka naam -> number apne aap; ek number = ek PC). 0.9.9.5: Software licences tab — Itsybizz Hardness Tester (PC program) ka activation code yahin se (rflic.py, RF_LIC_KEY). # 0.9.9.4: purane users (0.9.9.3 se pehle bane) ka password agle login par list me aa jaata hai — sirf agar user ne kabhi khud nahi badla (log me "changed own password" nahi)
 # 0.9.9.3: Users list me password (👁) — jo super admin ne set kiya, jab tak user khud na badle (user ka apna = kisi ko nahi)
 # 0.9.9.2: U3.3 — board par (Studio LAN / USB) kiya badlav = yahan Approvals me; U3.3+ firmware me portal-link nishaan zaroori; U3.3 board ko purana firmware nahi
 # 0.9.9.1: DEPLOY — HTTPS proxy (Caddy) ke peeche RF_TRUST_PROXY=1 = asli client IP X-Forwarded-For se (rate-limit / log sahi), deploy\ package · 0.9.9: ACCESS TICKS post par (engineer default auto-tick, super admin badle; extra: sab machines, bina approval, token, naye board) · 0.9.8.2: serial wapas RF26-000016 (sirf number; date/time history me) · 0.9.8.1: default post "IoT Engineer" (Service engineer access) · 0.9.8: POST (pad) — super admin pehle post banaye (naam + access), user banate waqt post chuno, naam ke saath post har jagah; super admin sirf EK · 0.9.7: 🗑 token hatao (board wapas stock) + 👥 Users tab (role dropdown: Super admin / Service engineer) + naya serial me date (RF261224-013) · 0.9.6: engineer seedha .ino upload -> portal isi PC par arduino-cli se compile (safe #include check) -> super admin code-diff dekh kar approve · 0.9.5: engineer machine page se apni .bin (Arduino Export Compiled Binary) upload -> super admin Approve = portal khud sign + OTA · 0.9.4: U3.2 LAN watchdog "nrst" = log "LAN froze — Ethernet restarted by itself" · 0.9.3: OTA ✅ sirf jab board 3 min chal kar naya firmware pakka kare (pehle band = rollback, saaf likha); list me har board ki aakhri OTA · 0.9.2: I/O jig test (F1.5) — approve + label sirf PASS ke baad; ↩ Undo reject ·0.9.1: Studio password khud portal se (factory key) · 0.9: har board ka apna password (F1.4) + password label · 0.8.1: label seedha TSC (TSPL) · 0.2: asli U2.6 board — aadha laga / board ka mana, setting list chapti, cloud keys sirf Studio se
@@ -1399,7 +1399,9 @@ def r_lic_list(c):
 LIC_ABC = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"        # bina I O 0 1 — phone par bolne / padhne me galti na ho
 def lic_key_show(k): return "HT-" + "-".join(k[2:][i:i + 5] for i in range(0, 15, 5))
 def lic_key_view(r):
+    st = q1("SELECT status FROM lic WHERE req=?", r["used_req"]) if r["used_req"] else None
     return {"id": r["id"], "key": lic_key_show(r["k"]), "pc": r["pc"] or "", "at": r["at"], "by": r["by_name"] or "", "used": bool(r["used_req"]),
+            "st": (st["status"] if st else "removed") if r["used_req"] else "new",
             "req": rflic.req_show(r["used_req"]) if r["used_req"] else "", "used_at": r["used_at"], "used_pc": r["used_pc"] or ""}
 
 @route("POST", "/api/admin/lic_key_new", "admin")
@@ -1430,17 +1432,21 @@ def r_lic_redeem(c):
             enroll_rl(c.ip, c.t, new=True)          # galat number ki ginti (andaza lagane wale ko roko)
             raise ApiErr("This licence number is not valid", 404)
         need(not r["used_req"] or r["used_req"] == req, "This licence number is already used on another PC", 409)
-        sk = lic_secret(); need(sk is not None, "The portal cannot make codes right now - contact the company", 503)
-        code = rflic.make_code(sk, req)
+        # 0.9.9.7 (user): number daalne se seedha activate NAHI — request "Waiting for approval" me aati hai, super admin Approve kare tab code milta hai
+        row = q1("SELECT * FROM lic WHERE req=?", req)
         if not r["used_req"]:
             ex("UPDATE lic_keys SET used_req=?, used_at=?, used_pc=?, used_ip=? WHERE id=?", req, c.t, wpc, c.ip, r["id"])
-            by = f"licence number ({r['by_name'] or '-'})"; note = f"Windows name: {wpc}" if wpc else ""
-            old = q1("SELECT id FROM lic WHERE req=?", req)
-            if old: ex("UPDATE lic SET status='approved', code=?, dec_by=?, dec_at=?, pc=?, seen=?, ip=?, note=? WHERE id=?", code, by, c.t, r["pc"], c.t, c.ip, note, old["id"])
-            else: ex("INSERT INTO lic(req,pc,app,ver,ip,at,seen,status,code,dec_by,dec_at,note) VALUES(?,?,?,?,?,?,?,'approved',?,?,?,?)",
-                     req, r["pc"], txt(c.body.get("app"), 40) or "hardness-tester", txt(c.body.get("ver"), 20), c.ip, c.t, c.t, code, by, c.t, note)
-            log("", "", "licence", f"Licence number for PC '{r['pc'] or '-'}' used by {rflic.req_show(req)} (Windows name '{wpc or '-'}', {c.ip})")
-    return {"ok": True, "status": "approved", "code": code}
+            note = "Licence number entered" + (f" - Windows name: {wpc}" if wpc else "")
+            if row and row["status"] != "approved": ex("UPDATE lic SET status='pending', code=NULL, pc=?, seen=?, ip=?, at=?, note=? WHERE id=?", r["pc"], c.t, c.ip, c.t, note, row["id"])
+            elif not row:
+                need(q1("SELECT COUNT(*) n FROM lic WHERE status='pending'")["n"] < LIC_MAX_PENDING, "Too many pending requests - contact the company", 429)
+                ex("INSERT INTO lic(req,pc,app,ver,ip,at,seen,status,note) VALUES(?,?,?,?,?,?,?,'pending',?)",
+                   req, r["pc"], txt(c.body.get("app"), 40) or "hardness-tester", txt(c.body.get("ver"), 20), c.ip, c.t, c.t, note)
+            log("", "", "licence", f"Licence number for PC '{r['pc'] or '-'}' entered on {rflic.req_show(req)} (Windows name '{wpc or '-'}', {c.ip}) - waiting for approval")
+            row = q1("SELECT * FROM lic WHERE req=?", req)
+        elif row: ex("UPDATE lic SET seen=?, ip=? WHERE id=?", c.t, c.ip, row["id"])
+    if row and row["status"] == "approved" and row["code"]: return {"ok": True, "status": "approved", "code": row["code"]}
+    return {"ok": True, "status": row["status"] if row else "rejected"}       # row hata di gayi = mana
 
 @route("POST", "/api/admin/lic_decide", "admin")
 def r_lic_decide(c):

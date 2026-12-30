@@ -385,3 +385,7 @@ Test: python tools\test_lic.py <private_key.txt ka path>
 Number (HT-XXXXX-XXXXX-XXXXX) customer ko do -> wo "Activation required" window me likh kar "Activate" dabaye (PC par ek baar internet chahiye).
 Ek number = ek PC. Doosre PC par wahi number "already used" bolega. Wahi PC dobara daale to chal jaata hai.
 Bina use hua number "Remove" karne par band ho jaata hai.
+
+---- 0.9.9.7: licence number ke baad bhi APPROVAL ----
+Customer licence number likhta hai -> PC turant activate NAHI hota. Request "Waiting for approval" me aati hai (tab par ginti dikhti hai).
+Super admin "Approve" dabaye -> tabhi wo PC activate hota hai. "Reject" = nahi hoga.
