@@ -124,7 +124,7 @@ function engTabs() {      // 0.9.9: engineer jiski post me extra tick — apne t
 }
 function tabs() {
   var T = ME && ME.role !== 'admin' ? engTabs() : [['mach', '🏭 Machines'], ['tok', '🎫 Machine token'], ['set', '⚙ Change settings'], ['appr', '✅ Approvals' + (B.pending ? ' (' + B.pending + ')' : '')], ['fw', '⬆ Firmware (OTA)'], ['eng', '👥 Users'],
-    ['fact', '🏭 New boards' + (B.enroll ? ' (' + B.enroll + ')' : '') + (B.fault ? ' 🚨' + B.fault : '')], ['log', '📜 Log'], ['me', '⚙ My password']];
+    ['fact', '🏭 New boards' + (B.enroll ? ' (' + B.enroll + ')' : '') + (B.fault ? ' 🚨' + B.fault : '')], ['lic', '🔐 Software licences' + (B.lic ? ' (' + B.lic + ')' : '')], ['log', '📜 Log'], ['me', '⚙ My password']];
   setHtml($('tabs'), T.map(function (x) { return '<button data-act="tab" data-t="' + x[0] + '" class="' + (TAB === x[0] ? 'on' : '') + '"' + (x[0] === 'fact' && B.fault ? ' style="color:#dc2626;border-color:#fecaca"' : '') + '>' + x[1] + '</button>'; }).join(''));
   faultBar();
 }
@@ -216,11 +216,63 @@ function showTab() {
       '<div class="row"><span class="tok" id="fk">••••••••••••</span><button data-act="fkshow">Show</button><button class="bad" data-act="fknew">Create new key</button></div><div class="small mu" id="fkn"></div></details></div>');
     if (ME.role === 'admin') api('/api/admin/factory').then(function (r) { if (r.ok && $('fk')) { $('fk').dataset.k = r.key; $('fkn').textContent = 'Serials created so far: ' + r.serial_n + '.'; } });
     ENSIG = ''; loadEnroll(); setTimeout(function () { if ($('trQ')) $('trQ').focus(); }, 50);
+  } else if (TAB === 'lic') {
+    b.innerHTML = '<div id="licBody"><div class="panel">…</div></div>'; LICSIG = ''; loadLic();
+    clearInterval(LICT); LICT = setInterval(function () { if (TAB !== 'lic' || !$('licBody')) return clearInterval(LICT); loadLic(); }, 8000);
   } else if (TAB === 'log') {
     b.innerHTML = '<div class="panel"><h3>Log (last 300)</h3><div id="logList">…</div></div>';
     api('/api/admin/log').then(function (r) { if (r.ok) $('logList').innerHTML = logTable(r.list, true); });
   } else if (TAB === 'me') { b.innerHTML = '<div class="panel" style="max-width:640px"><h3>My password</h3>' + pwForm() + '</div>'; }
 }
+// ---------- 0.9.9.5: Software licences — PC program (Itsybizz Hardness Tester) ka activation ----------
+var LICT = 0, LICSIG = '';
+function loadLic() {
+  api('/api/admin/lic').then(function (r) {
+    if (!r.ok || TAB !== 'lic' || !$('licBody')) return;
+    var sig = JSON.stringify([r.key, r.list.map(function (x) { return [x.id, x.status, x.seen, x.pc]; })]);
+    if (sig === LICSIG) return;
+    if (document.activeElement && /^lic(Req|Pc)$/.test(document.activeElement.id || '')) return;      // likhte waqt form dobara na bane
+    LICSIG = sig; paintLic(r);
+  });
+}
+function licCode(x) { return '<span class="tok" style="font-size:11px;padding:2px 6px;letter-spacing:0;word-break:break-all;display:inline-block;max-width:420px">' + esc(x.code) + '</span> <button class="sm" data-act="liccopy" data-c="' + esc(x.code) + '">Copy</button>'; }
+function paintLic(r) {
+  var pend = r.list.filter(function (x) { return x.status === 'pending'; }), rest = r.list.filter(function (x) { return x.status !== 'pending'; });
+  var h = '';
+  if (!r.key) h += '<div class="panel" style="border-color:#fecaca"><b style="color:#dc2626">⚠ The licence key is not set on this portal.</b><div class="small mu">Codes cannot be made until the server has the secret <b>RF_LIC_KEY</b> ' +
+    '(Render dashboard → Environment). It is the content of <b>private_key.txt</b> from the owner licence tool. Requests still arrive and wait here.</div></div>';
+  h += '<div class="panel"><h3>⏳ Waiting for approval (' + pend.length + ')</h3><p class="mu small">A PC that starts the Hardness Tester for the first time sends its <b>request code</b> here. ' +
+    'Check with the customer that the code on their screen is the same, then approve — the program on that PC activates itself within a few seconds.</p>';
+  h += pend.length ? '<table><tr><th>Request code</th><th>PC name</th><th>Program</th><th>From IP</th><th>Asked</th><th>Last seen</th><th></th></tr>' + pend.map(function (x) {
+    return '<tr><td><span class="tok" style="font-size:13px;padding:2px 8px;letter-spacing:1px;white-space:nowrap">' + esc(x.req) + '</span></td><td>' + esc(x.pc || '-') + '</td><td>' + esc(x.app + (x.ver ? ' ' + x.ver : '')) + '</td><td>' + esc(x.ip || '-') + '</td><td>' + ago(x.at, r.t) + '</td><td>' + ago(x.seen, r.t) +
+      '</td><td><button class="ok sm" data-act="licok" data-id="' + x.id + '"' + (r.key ? '' : ' disabled') + '>Approve</button> <button class="bad sm" data-act="licno" data-id="' + x.id + '">Reject</button></td></tr>';
+  }).join('') + '</table>' : '<div class="mu">No request is waiting.</div>';
+  h += '</div><div class="panel"><h3>✍ Make a code by hand (PC without internet)</h3><p class="mu small">The customer reads the request code from the "Activation required" window; you type it here and send the activation code back (WhatsApp / mail).</p>' +
+    '<div class="row"><input id="licReq" placeholder="ABCD-EFGH-IJKL-MNOP" style="width:230px;text-transform:uppercase" maxlength="24"><input id="licPc" placeholder="Customer / PC name (for your list)" style="width:260px" maxlength="40">' +
+    '<button class="pri" data-act="licmake"' + (r.key ? '' : ' disabled') + '>Make activation code</button></div><div id="licOut" style="margin-top:8px"></div></div>';
+  h += '<div class="panel"><h3>📋 All PCs (' + rest.length + ')</h3>' + (rest.length ? '<table><tr><th>Request code</th><th>PC name</th><th>Status</th><th>By</th><th>When</th><th>Last seen</th><th>Activation code</th><th></th></tr>' + rest.map(function (x) {
+    return '<tr><td><span class="tok" style="font-size:13px;padding:2px 8px;letter-spacing:1px;white-space:nowrap">' + esc(x.req) + '</span></td><td>' + esc(x.pc || '-') + '</td><td>' + (x.status === 'approved' ? '<b style="color:#16a34a">Activated</b>' : '<b style="color:#dc2626">Rejected</b>') + '</td><td class="small">' + esc(x.by) +
+      '</td><td>' + ago(x.dec_at, r.t) + '</td><td>' + ago(x.seen, r.t) + '</td><td>' + (x.code ? licCode(x) : '-') + '</td><td>' + (x.status === 'rejected' ? '<button class="ok sm" data-act="licok" data-id="' + x.id + '"' + (r.key ? '' : ' disabled') + '>Approve</button> ' : '') +
+      '<button class="bad sm" data-act="licdel" data-id="' + x.id + '" data-q="' + esc(x.req) + '">Remove</button></td></tr>';
+  }).join('') + '</table><p class="mu small">An activation code works only on the one PC it was made for. "Remove" only clears this list entry — a PC that is already activated keeps working.</p>' : '<div class="mu">No PC yet.</div>') + '</div>';
+  $('licBody').innerHTML = h;
+}
+ACT.licok = function (el) { api('/api/admin/lic_decide', { id: +el.dataset.id, ok: true }).then(function (r) { if (ok(r, 'Approved — that PC activates itself within a few seconds')) { LICSIG = ''; loadLic(); loadBoards(); } }); };
+ACT.licno = function (el) { if (!confirm('Reject this activation request?')) return; api('/api/admin/lic_decide', { id: +el.dataset.id, ok: false }).then(function (r) { if (ok(r, 'Rejected')) { LICSIG = ''; loadLic(); loadBoards(); } }); };
+ACT.licdel = function (el) { if (!confirm('Remove ' + el.dataset.q + ' from the list?')) return; api('/api/admin/lic_del', { id: +el.dataset.id }).then(function (r) { if (ok(r, 'Removed')) { LICSIG = ''; loadLic(); loadBoards(); } }); };
+ACT.licmake = function () {
+  api('/api/admin/lic_make', { req: $('licReq').value, pc: $('licPc').value }).then(function (r) {
+    if (!ok(r, 'Activation code made')) return;
+    var out = '<div class="small mu">Activation code for <b>' + esc(r.lic.req) + '</b>:</div>' + licCode(r.lic);
+    LICSIG = ''; if (document.activeElement) document.activeElement.blur(); api('/api/admin/lic').then(function (l) { if (l.ok && $('licBody')) { paintLic(l); if ($('licOut')) $('licOut').innerHTML = out; } });
+  });
+};
+ACT.liccopy = function (el) {
+  var c = el.dataset.c;
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(c).then(function () { toast('Copied'); }, function () { prompt('Copy the code:', c); });
+  else prompt('Copy the code:', c);
+};
+
 function loadBoards() { api('/api/admin/boards').then(function (r) { if (!r.ok) return; B = r; tabs(); if (MS) return; if (TAB === 'mach' && $('grid')) paintBoards(); else if (TAB === 'tok' && $('tkList')) paintTok(); else if (TAB === 'set' && $('sSer')) paintSetSel(); }); }
 CHG.filter = function () { paintBoards(); };
 function paintBoards() {      // Machines = sirf wo board jinka token bana (machine card); stock board "🎫 Machine token" tab me
