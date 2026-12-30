@@ -229,7 +229,7 @@ var LICT = 0, LICSIG = '';
 function loadLic() {
   api('/api/admin/lic').then(function (r) {
     if (!r.ok || TAB !== 'lic' || !$('licBody')) return;
-    var sig = JSON.stringify([r.key, r.list.map(function (x) { return [x.id, x.status, x.seen, x.pc]; }), (r.keys || []).map(function (x) { return [x.id, x.used]; })]);
+    var sig = JSON.stringify([r.key, r.list.map(function (x) { return [x.id, x.status, x.seen, x.pc]; }), (r.keys || []).map(function (x) { return [x.id, x.used, x.st]; })]);
     if (sig === LICSIG) return;
     if (document.activeElement && /^lic(Req|Pc|Kpc)$/.test(document.activeElement.id || '')) return;      // likhte waqt form dobara na bane
     LICSIG = sig; paintLic(r);
@@ -241,20 +241,21 @@ function paintLic(r) {
   var h = '';
   if (!r.key) h += '<div class="panel" style="border-color:#fecaca"><b style="color:#dc2626">⚠ The licence key is not set on this portal.</b><div class="small mu">Codes cannot be made until the server has the secret <b>RF_LIC_KEY</b> ' +
     '(Render dashboard → Environment). It is the content of <b>private_key.txt</b> from the owner licence tool. Requests still arrive and wait here.</div></div>';
-  h += '<div class="panel"><h3>⏳ Waiting for approval (' + pend.length + ')</h3><p class="mu small">A PC that starts the Hardness Tester for the first time sends its <b>request code</b> here. ' +
+  h += '<div class="panel"><h3>⏳ Waiting for approval (' + pend.length + ')</h3><p class="mu small">A PC where someone typed a <b>licence number</b> (or pressed "Request activation online") appears here. ' +
     'Check with the customer that the code on their screen is the same, then approve — the program on that PC activates itself within a few seconds.</p>';
   h += pend.length ? '<table><tr><th>Request code</th><th>PC name</th><th>Program</th><th>From IP</th><th>Asked</th><th>Last seen</th><th></th></tr>' + pend.map(function (x) {
-    return '<tr><td><span class="tok" style="font-size:13px;padding:2px 8px;letter-spacing:1px;white-space:nowrap">' + esc(x.req) + '</span></td><td>' + esc(x.pc || '-') + '</td><td>' + esc(x.app + (x.ver ? ' ' + x.ver : '')) + '</td><td>' + esc(x.ip || '-') + '</td><td>' + ago(x.at, r.t) + '</td><td>' + ago(x.seen, r.t) +
+    return '<tr><td><span class="tok" style="font-size:13px;padding:2px 8px;letter-spacing:1px;white-space:nowrap">' + esc(x.req) + '</span></td><td>' + esc(x.pc || '-') + (x.note ? '<div class="small mu">' + esc(x.note) + '</div>' : '') + '</td><td>' + esc(x.app + (x.ver ? ' ' + x.ver : '')) + '</td><td>' + esc(x.ip || '-') + '</td><td>' + ago(x.at, r.t) + '</td><td>' + ago(x.seen, r.t) +
       '</td><td><button class="ok sm" data-act="licok" data-id="' + x.id + '"' + (r.key ? '' : ' disabled') + '>Approve</button> <button class="bad sm" data-act="licno" data-id="' + x.id + '">Reject</button></td></tr>';
   }).join('') + '</table>' : '<div class="mu">No request is waiting.</div>';
   var keys = r.keys || [];
   h += '</div><div class="panel"><h3>🎫 New licence number</h3><p class="mu small">Type only the <b>PC / customer name</b> — the licence number is made automatically. Give that number to the customer; ' +
-    'they type it in the "Activation required" window and the program activates (the PC needs internet once). <b>One number works on one PC only.</b></p>' +
+    'they type it in the "Activation required" window (the PC needs internet). The request then appears above in <b>Waiting for approval</b> — the PC activates only after you press <b>Approve</b>. <b>One number works on one PC only.</b></p>' +
     '<div class="row"><input id="licKpc" placeholder="PC / customer name" style="width:300px" maxlength="40"><button class="pri" data-act="lickey"' + (r.key ? '' : ' disabled') + '>Generate licence number</button></div>' +
     '<div id="licKout" style="margin-top:8px"></div>' +
     (keys.length ? '<table style="margin-top:10px"><tr><th>Licence number</th><th>PC name</th><th>Status</th><th>Made</th><th></th></tr>' + keys.map(function (x) {
       return '<tr><td><span class="tok" style="font-size:13px;padding:2px 8px;white-space:nowrap">' + esc(x.key) + '</span> <button class="sm" data-act="liccopy" data-c="' + esc(x.key) + '">Copy</button></td><td>' + esc(x.pc) + '</td><td>' +
-        (x.used ? '<b style="color:#16a34a">Used</b> <span class="small mu">' + ago(x.used_at, r.t) + ' · ' + esc(x.req) + (x.used_pc ? ' · ' + esc(x.used_pc) : '') + '</span>' : '<b style="color:#d97706">Not used yet</b>') +
+        (x.used ? (x.st === 'approved' ? '<b style="color:#16a34a">Activated</b>' : x.st === 'pending' ? '<b style="color:#2563eb">Waiting for your approval</b>' : x.st === 'rejected' ? '<b style="color:#dc2626">Rejected</b>' : '<b style="color:#64748b">Entry removed</b>') +
+          ' <span class="small mu">' + ago(x.used_at, r.t) + ' · ' + esc(x.req) + (x.used_pc ? ' · ' + esc(x.used_pc) : '') + '</span>' : '<b style="color:#d97706">Not used yet</b>') +
         '</td><td>' + ago(x.at, r.t) + '</td><td><button class="bad sm" data-act="lickdel" data-id="' + x.id + '" data-u="' + (x.used ? 1 : 0) + '" data-q="' + esc(x.key) + '">Remove</button></td></tr>';
     }).join('') + '</table>' : '') +
     '<details style="margin-top:12px"><summary class="small mu" style="cursor:pointer">PC without internet — make a code from its request code</summary>' +
