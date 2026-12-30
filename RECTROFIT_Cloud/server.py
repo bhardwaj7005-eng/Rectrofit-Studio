@@ -19,7 +19,7 @@ import os, sys, json, time, sqlite3, hashlib, hmac, secrets, threading, re, math
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "0.9.9.7-demo"   # 0.9.9.7: licence number daalne par bhi super admin ka Approve zaroori. 0.9.9.6: licence number (sirf PC ka naam -> number apne aap; ek number = ek PC). 0.9.9.5: Software licences tab — Itsybizz Hardness Tester (PC program) ka activation code yahin se (rflic.py, RF_LIC_KEY). # 0.9.9.4: purane users (0.9.9.3 se pehle bane) ka password agle login par list me aa jaata hai — sirf agar user ne kabhi khud nahi badla (log me "changed own password" nahi)
+VERSION = "0.9.9.8-demo"   # 0.9.9.8: PC ka licence portal se band (Block) / chalu, aur har PC ka live haal (aaj ke test, OK / NG). 0.9.9.7: licence number daalne par bhi super admin ka Approve zaroori. 0.9.9.6: licence number (sirf PC ka naam -> number apne aap; ek number = ek PC). 0.9.9.5: Software licences tab — Itsybizz Hardness Tester (PC program) ka activation code yahin se (rflic.py, RF_LIC_KEY). # 0.9.9.4: purane users (0.9.9.3 se pehle bane) ka password agle login par list me aa jaata hai — sirf agar user ne kabhi khud nahi badla (log me "changed own password" nahi)
 # 0.9.9.3: Users list me password (👁) — jo super admin ne set kiya, jab tak user khud na badle (user ka apna = kisi ko nahi)
 # 0.9.9.2: U3.3 — board par (Studio LAN / USB) kiya badlav = yahan Approvals me; U3.3+ firmware me portal-link nishaan zaroori; U3.3 board ko purana firmware nahi
 # 0.9.9.1: DEPLOY — HTTPS proxy (Caddy) ke peeche RF_TRUST_PROXY=1 = asli client IP X-Forwarded-For se (rate-limit / log sahi), deploy\ package · 0.9.9: ACCESS TICKS post par (engineer default auto-tick, super admin badle; extra: sab machines, bina approval, token, naye board) · 0.9.8.2: serial wapas RF26-000016 (sirf number; date/time history me) · 0.9.8.1: default post "IoT Engineer" (Service engineer access) · 0.9.8: POST (pad) — super admin pehle post banaye (naam + access), user banate waqt post chuno, naam ke saath post har jagah; super admin sirf EK · 0.9.7: 🗑 token hatao (board wapas stock) + 👥 Users tab (role dropdown: Super admin / Service engineer) + naya serial me date (RF261224-013) · 0.9.6: engineer seedha .ino upload -> portal isi PC par arduino-cli se compile (safe #include check) -> super admin code-diff dekh kar approve · 0.9.5: engineer machine page se apni .bin (Arduino Export Compiled Binary) upload -> super admin Approve = portal khud sign + OTA · 0.9.4: U3.2 LAN watchdog "nrst" = log "LAN froze — Ethernet restarted by itself" · 0.9.3: OTA ✅ sirf jab board 3 min chal kar naya firmware pakka kare (pehle band = rollback, saaf likha); list me har board ki aakhri OTA · 0.9.2: I/O jig test (F1.5) — approve + label sirf PASS ke baad; ↩ Undo reject ·0.9.1: Studio password khud portal se (factory key) · 0.9: har board ka apna password (F1.4) + password label · 0.8.1: label seedha TSC (TSPL) · 0.2: asli U2.6 board — aadha laga / board ka mana, setting list chapti, cloud keys sirf Studio se
@@ -103,7 +103,8 @@ for _t, _c in (("boards", "cfg_raw TEXT"), ("boards", "live TEXT"), ("boards", "
                ("enroll", "lock INTEGER DEFAULT 0"), ("enroll", "usblock INTEGER"), ("enroll", "lockerr TEXT"), ("enroll", "lock_at INTEGER"),
                ("boards", "bpw TEXT"), ("boards", "bpw_at INTEGER"),
                ("enroll", "io TEXT"), ("enroll", "ioreq INTEGER"), ("enroll", "ioreq_by TEXT"), ("enroll", "ioreq_at INTEGER"),
-               ("fw_req", "kind TEXT DEFAULT 'bin'"), ("fw_req", "src TEXT"), ("fw_req", "err TEXT"), ("users", "post_id INTEGER"), ("posts", "perms TEXT"), ("users", "pw_view TEXT"), ("users", "pw_by TEXT")):     # purane DB me naye column (0.8: USB lock; 0.9: har board ka apna password; 0.9.2: I/O jig test)
+               ("fw_req", "kind TEXT DEFAULT 'bin'"), ("fw_req", "src TEXT"), ("fw_req", "err TEXT"), ("users", "post_id INTEGER"), ("posts", "perms TEXT"), ("users", "pw_view TEXT"), ("users", "pw_by TEXT"),
+               ("lic", "mname TEXT"), ("lic", "mid TEXT"), ("lic", "stats TEXT"), ("lic", "ping INTEGER")):     # purane DB me naye column (0.8: USB lock; 0.9: har board ka apna password; 0.9.2: I/O jig test)
     try: CON.execute(f"ALTER TABLE {_t} ADD COLUMN {_c}")
     except sqlite3.OperationalError: pass
 CON.execute("UPDATE boards SET warranty_start=first_online, warranty_by='automatic (up to 0.4: first online)' "
@@ -1368,7 +1369,30 @@ def lic_secret():
 LIC_NO_KEY = "The licence key is not set on this portal (or does not match the program) — set RF_LIC_KEY in the server environment"
 def lic_view(r):
     return {"id": r["id"], "req": rflic.req_show(r["req"]), "pc": r["pc"] or "", "app": r["app"] or "", "ver": r["ver"] or "", "ip": r["ip"] or "", "at": r["at"], "seen": r["seen"],
-            "status": r["status"], "by": r["dec_by"] or "", "dec_at": r["dec_at"], "note": r["note"] or "", "code": r["code"] if r["status"] == "approved" else ""}
+            "status": r["status"], "by": r["dec_by"] or "", "dec_at": r["dec_at"], "note": r["note"] or "", "code": r["code"] if r["status"] == "approved" else "",
+            "mname": r["mname"] or "", "mid": r["mid"] or "", "ping": r["ping"], "stats": lic_stats(r["stats"])}
+def lic_stats(v):
+    try: d = json.loads(v or "{}")
+    except ValueError: d = {}
+    return d if isinstance(d, dict) else {}
+def lic_num(v, hi, as_int=True):
+    try: f = float(v)
+    except (TypeError, ValueError): return 0
+    if f != f or f < 0 or f > hi: return 0
+    return int(f) if as_int else round(f, 2)
+
+@route("POST", "/api/lic/ping", "enroll")
+def r_lic_ping(c):          # 0.9.9.8: chalu program har minute — portal batata hai licence chalu hai ya band, program apna haal deta hai
+    enroll_rl(c.ip, c.t)
+    req = rflic.clean(c.body.get("req")); need(rflic.req_ok(req), "Invalid request code")
+    with LOCK:
+        r = q1("SELECT id, status FROM lic WHERE req=?", req)
+        if not r or r["status"] not in ("approved", "blocked"): return {"ok": True, "status": "unknown"}      # haath se bana code / list se hataya: kuch nahi badalta
+        b = c.body
+        st = {"n": lic_num(b.get("n"), 100000), "ok": lic_num(b.get("ok"), 100000), "ng": lic_num(b.get("ng"), 100000), "last": lic_num(b.get("last"), 5000, False),
+              "unit": txt(b.get("unit"), 4), "lst": txt(b.get("lst"), 4), "lat": txt(b.get("lat"), 20), "day": txt(b.get("day"), 10)}
+        ex("UPDATE lic SET seen=?, ping=?, ip=?, ver=?, mname=?, mid=?, stats=? WHERE id=?", c.t, c.t, c.ip, txt(b.get("ver"), 20), txt(b.get("mname"), 40), txt(b.get("mid"), 40), json.dumps(st), r["id"])
+    return {"ok": True, "status": r["status"]}
 
 @route("POST", "/api/lic/request", "enroll")
 def r_lic_request(c):
@@ -1452,7 +1476,11 @@ def r_lic_redeem(c):
 def r_lic_decide(c):
     r = q1("SELECT * FROM lic WHERE id=?", c.body.get("id")); need(r, "Request not found", 404)
     note = txt(c.body.get("note"), 120)
-    if c.body.get("ok"):
+    if c.body.get("block"):         # 0.9.9.8: chalu PC ka licence band — program agle minute khud band ho jata hai (PC par internet ho to)
+        need(r["status"] == "approved", "Only an activated PC can be blocked")
+        ex("UPDATE lic SET status='blocked', dec_by=?, dec_at=?, note=? WHERE id=?", uname(c), c.t, note or r["note"], r["id"])
+        log(uname(c), "", "licence", f"Licence BLOCKED for {rflic.req_show(r['req'])} (PC '{r['pc'] or '-'}')")
+    elif c.body.get("ok"):
         k = lic_secret(); need(k is not None, LIC_NO_KEY, 409)
         code = rflic.make_code(k, r["req"]); need(rflic.code_ok(code, r["req"]), "Could not make a valid code")
         ex("UPDATE lic SET status='approved', code=?, dec_by=?, dec_at=?, note=? WHERE id=?", code, uname(c), c.t, note or r["note"], r["id"])

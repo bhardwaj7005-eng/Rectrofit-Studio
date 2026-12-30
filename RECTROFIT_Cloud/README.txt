@@ -389,3 +389,15 @@ Bina use hua number "Remove" karne par band ho jaata hai.
 ---- 0.9.9.7: licence number ke baad bhi APPROVAL ----
 Customer licence number likhta hai -> PC turant activate NAHI hota. Request "Waiting for approval" me aati hai (tab par ginti dikhti hai).
 Super admin "Approve" dabaye -> tabhi wo PC activate hota hai. "Reject" = nahi hoga.
+
+
+0.9.9.8 — Software licences: Block / Unblock aur har PC ka live haal
+---------------------------------------------------------------------
+- "All PCs" me har activated PC ke saamne Block button. Block karne par us PC ka program lagbhag 1 minute me
+  khud band ho jata hai aur dobara activation maangta hai (PC par internet hona chahiye; jo PC offline rakha
+  jaye wo chalta rahega). Unblock karne par PC "Request activation online" se dobara chalu ho jata hai.
+- Chalu program har minute portal ko batata hai: machine name / ID, aaj ke test, OK, NG, aakhri reading.
+  "Machine · today" column me hara "Running" (2.5 minute ke andar report aayi) ya "Off".
+- Naya rasta: POST /api/lic/ping (khula, rate limit ke saath; sirf activated / blocked PC ki entry badalti hai,
+  anjaan PC ki koi entry nahi banti). lic table me naye column: mname, mid, stats, ping.
+- Jaanch: py -3.12 tools/test_lic.py <key file> [hardness-app folder]  -> 53 checks.
