@@ -366,3 +366,16 @@ v0.8 (23-12-2026) — 🔒 USB LOCK AT FACTORY APPROVAL + BOARD HEALTH TABLE
   Older F1.0–F1.2 boards still work, but cannot lock: the tick is greyed out ("needs F1.3") — flash F1.3 with Studio 3.5.2 first.
   Removed the 4 simulated test boards RF26-000001…004 (fake_board.py) on the owner's request (DB backup in .bak).
   Test: python tools\test_cloud.py  ->  402 PASS.
+
+
+==================== 0.9.9.5 — SOFTWARE LICENCES (Itsybizz Hardness Tester ka activation) ====================
+Tab: "Software licences" (sirf super admin).
+  1) Naye PC par Hardness Tester khulta hai -> "Activation required" window -> "Request activation online".
+  2) Us PC ka request code + PC ka naam is tab me "Waiting for approval" me aata hai.
+  3) Customer se code mila kar "Approve" dabao -> wo PC 5-15 second me khud activate ho jaata hai.
+  PC par internet nahi: "Make a code by hand" me request code likho -> activation code copy karke bhej do.
+Naye file: rflic.py (GitHub me server.py aur web/app.js ke saath ye bhi upload karna zaroori hai).
+GUPT KEY: Render dashboard -> Environment -> RF_LIC_KEY = owner-licence-tool\private_key.txt ke andar ki line (64 akshar).
+  Ye key GitHub me KABHI nahi daalni. Key na ho to request aati rahengi par Approve / code banana band rahega.
+  Apne PC par portal chalao to key yahan bhi rakh sakte ho: RECTROFIT\_LIC_KEY\lic_private.key
+Test: python tools\test_lic.py <private_key.txt ka path>
