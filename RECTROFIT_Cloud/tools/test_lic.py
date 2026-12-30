@@ -87,6 +87,23 @@ else:
         st, lg = a.req("/api/admin/log"); text = json.dumps(lg)
         chk("APPROVED" in text and key not in text and code not in text, "log records the approval, never the key or the code")
         st, r = a.req("/api/admin/lic_decide", {"id": row["id"], "ok": True}, xrf=False); chk(st == 403, "admin POST without X-RF refused (CSRF)", r)
+        # ---- 0.9.9.6: licence number (only the PC name is typed; one number = one PC)
+        st, r = anon.req("/api/admin/lic_key_new", {"pc": "X"}); chk(st == 401, "making a licence number needs a login", r)
+        st, r = a.req("/api/admin/lic_key_new", {"pc": ""}); chk(st == 400, "licence number needs a PC name", r)
+        st, r = a.req("/api/admin/lic_key_new", {"pc": "Shop Floor PC"}); num = r.get("key", {}).get("key", "")
+        chk(r.get("ok") and num.startswith("HT-") and len(num) == 20 and r["key"]["used"] is False, "licence number is generated from the PC name alone", r)
+        st, r2n = a.req("/api/admin/lic_key_new", {"pc": "Shop Floor PC"}); chk(r2n["key"]["key"] != num, "every licence number is different")
+        N1, N2 = "MMMM-NNNN-PPPP-QQQQ", "RRRR-SSSS-TTTT-UUUU"
+        st, r = pc.req("/api/lic/redeem", {"key": "HT-AAAAA-AAAAA-AAAAA", "req": N1}, xrf=False); chk(st == 404, "a made-up licence number is refused", r)
+        st, r = pc.req("/api/lic/redeem", {"key": num.lower().replace("-", " "), "req": N1, "pc": "WIN-ABC"}, xrf=False); cn = r.get("code", "")
+        chk(st == 200 and rflic.code_ok(cn, N1), "licence number gives that PC its activation code", r)
+        st, r = pc.req("/api/lic/redeem", {"key": num, "req": N1}, xrf=False); chk(r.get("code") == cn, "the same PC may ask again (same code)", r)
+        st, r = pc.req("/api/lic/redeem", {"key": num, "req": N2}, xrf=False); chk(st == 409 and "another PC" in r.get("err", "") and "code" not in r, "a second PC cannot use the same number", r)
+        st, l = a.req("/api/admin/lic"); kk = [x for x in l["keys"] if x["key"] == num][0]; rr = [x for x in l["list"] if x["req"] == N1]
+        chk(kk["used"] and kk["req"] == N1 and kk["used_pc"] == "WIN-ABC" and len(rr) == 1 and rr[0]["status"] == "approved" and rr[0]["pc"] == "Shop Floor PC", "portal shows the number as used and lists the PC", [kk, rr])
+        st, r = a.req("/api/admin/lic_key_del", {"id": r2n["key"]["id"]}); st, r = pc.req("/api/lic/redeem", {"key": r2n["key"]["key"], "req": N2}, xrf=False)
+        chk(st == 404, "a removed unused number no longer works", r)
+        st, lg = a.req("/api/admin/log"); chk(num not in json.dumps(lg) and num.replace("-", "") not in json.dumps(lg), "the licence number is never written to the log")
         if len(sys.argv) > 2:      # the Hardness Tester's own check accepts the portal's code
             sys.path.insert(0, sys.argv[2]); import licensing
             chk(licensing.code_is_valid(code, REQ) and not licensing.code_is_valid(code, REQ3), "the PC program accepts the portal's code")
