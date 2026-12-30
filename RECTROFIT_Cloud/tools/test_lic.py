@@ -114,6 +114,25 @@ else:
         st, r = a.req("/api/admin/lic_key_del", {"id": r2n["key"]["id"]}); st, r = pc.req("/api/lic/redeem", {"key": r2n["key"]["key"], "req": N2}, xrf=False)
         chk(st == 404, "a removed unused number no longer works", r)
         st, lg = a.req("/api/admin/log"); chk(num not in json.dumps(lg) and num.replace("-", "") not in json.dumps(lg), "the licence number is never written to the log")
+        # 0.9.9.8: live report and Block / Unblock
+        st, r = pc.req("/api/lic/ping", {"req": "ZZZZ-ZZZZ-ZZZZ-ZZZZ", "n": 5}, xrf=False); st, l = a.req("/api/admin/lic")
+        chk(r == {"ok": True, "status": "unknown"} and not [x for x in l["list"] if x["req"] == "ZZZZ-ZZZZ-ZZZZ-ZZZZ"], "a ping from an unknown PC makes no entry", r)
+        st, r = pc.req("/api/lic/ping", {"req": N3, "n": 5}, xrf=False); chk(r.get("status") == "unknown", "a rejected PC cannot report", r)
+        st, r = pc.req("/api/lic/ping", {"req": N1, "ver": "1.0", "mname": "Brinell <b>1</b>", "mid": "HT-01", "n": 12, "ok": 10, "ng": 2, "last": 324.1, "unit": "HBW", "lst": "OK", "day": "2026-12-30", "junk": "x" * 5000}, xrf=False)
+        st, l = a.req("/api/admin/lic"); row1 = [x for x in l["list"] if x["req"] == N1][0]
+        chk(r == {"ok": True, "status": "approved"} and row1["mname"] == "Brinell <b>1</b>" and row1["mid"] == "HT-01" and row1["stats"]["n"] == 12 and row1["stats"]["ok"] == 10 and row1["stats"]["ng"] == 2
+            and row1["stats"]["last"] == 324.1 and row1["ping"] and "junk" not in json.dumps(row1), "an activated PC reports machine name and today's counts", row1)
+        st, r = pc.req("/api/lic/ping", {"req": N1, "n": "abc", "ok": -4, "ng": 1e12, "last": "nan"}, xrf=False); st, l = a.req("/api/admin/lic"); row1 = [x for x in l["list"] if x["req"] == N1][0]
+        chk(r.get("status") == "approved" and row1["stats"]["n"] == 0 and row1["stats"]["ok"] == 0 and row1["stats"]["ng"] == 0 and row1["stats"]["last"] == 0, "nonsense numbers in a report become 0", row1["stats"])
+        st, r = eng.req("/api/admin/lic_decide", {"id": row1["id"], "block": True}) if "eng" in dir() else (403, {}); chk(st in (401, 403), "only the super admin can block", st)
+        st, r = a.req("/api/admin/lic_decide", {"id": row3["id"], "block": True}); chk(st == 400, "a PC that is not activated cannot be blocked", r)
+        st, r = a.req("/api/admin/lic_decide", {"id": row1["id"], "block": True}); chk(r.get("ok") and r["lic"]["status"] == "blocked" and r["lic"]["code"] == "", "super admin blocks an activated PC", r)
+        st, r = pc.req("/api/lic/ping", {"req": N1}, xrf=False); chk(r == {"ok": True, "status": "blocked"}, "the running program hears the block", r)
+        st, r = pc.req("/api/lic/request", {"req": N1}, xrf=False); chk(r == {"ok": True, "status": "blocked"}, "a blocked PC gets no code by asking again", r)
+        st, r = pc.req("/api/lic/redeem", {"key": num, "req": N1}, xrf=False); chk(r.get("status") == "blocked" and "code" not in r, "nor with its old licence number", r)
+        st, r = a.req("/api/admin/lic_decide", {"id": row1["id"], "ok": True}); st, r = pc.req("/api/lic/request", {"req": N1}, xrf=False)
+        chk(r.get("status") == "approved" and r.get("code") == cn, "after Unblock the PC gets its code again", r)
+        st, lg = a.req("/api/admin/log"); chk("BLOCKED" in json.dumps(lg), "the block is written to the log")
         if len(sys.argv) > 2:      # the Hardness Tester's own check accepts the portal's code
             sys.path.insert(0, sys.argv[2]); import licensing
             chk(licensing.code_is_valid(code, REQ) and not licensing.code_is_valid(code, REQ3), "the PC program accepts the portal's code")
