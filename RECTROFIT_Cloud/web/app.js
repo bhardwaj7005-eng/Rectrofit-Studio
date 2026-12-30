@@ -229,9 +229,9 @@ var LICT = 0, LICSIG = '';
 function loadLic() {
   api('/api/admin/lic').then(function (r) {
     if (!r.ok || TAB !== 'lic' || !$('licBody')) return;
-    var sig = JSON.stringify([r.key, r.list.map(function (x) { return [x.id, x.status, x.seen, x.pc]; })]);
+    var sig = JSON.stringify([r.key, r.list.map(function (x) { return [x.id, x.status, x.seen, x.pc]; }), (r.keys || []).map(function (x) { return [x.id, x.used]; })]);
     if (sig === LICSIG) return;
-    if (document.activeElement && /^lic(Req|Pc)$/.test(document.activeElement.id || '')) return;      // likhte waqt form dobara na bane
+    if (document.activeElement && /^lic(Req|Pc|Kpc)$/.test(document.activeElement.id || '')) return;      // likhte waqt form dobara na bane
     LICSIG = sig; paintLic(r);
   });
 }
@@ -247,9 +247,20 @@ function paintLic(r) {
     return '<tr><td><span class="tok" style="font-size:13px;padding:2px 8px;letter-spacing:1px;white-space:nowrap">' + esc(x.req) + '</span></td><td>' + esc(x.pc || '-') + '</td><td>' + esc(x.app + (x.ver ? ' ' + x.ver : '')) + '</td><td>' + esc(x.ip || '-') + '</td><td>' + ago(x.at, r.t) + '</td><td>' + ago(x.seen, r.t) +
       '</td><td><button class="ok sm" data-act="licok" data-id="' + x.id + '"' + (r.key ? '' : ' disabled') + '>Approve</button> <button class="bad sm" data-act="licno" data-id="' + x.id + '">Reject</button></td></tr>';
   }).join('') + '</table>' : '<div class="mu">No request is waiting.</div>';
-  h += '</div><div class="panel"><h3>✍ Make a code by hand (PC without internet)</h3><p class="mu small">The customer reads the request code from the "Activation required" window; you type it here and send the activation code back (WhatsApp / mail).</p>' +
+  var keys = r.keys || [];
+  h += '</div><div class="panel"><h3>🎫 New licence number</h3><p class="mu small">Type only the <b>PC / customer name</b> — the licence number is made automatically. Give that number to the customer; ' +
+    'they type it in the "Activation required" window and the program activates (the PC needs internet once). <b>One number works on one PC only.</b></p>' +
+    '<div class="row"><input id="licKpc" placeholder="PC / customer name" style="width:300px" maxlength="40"><button class="pri" data-act="lickey"' + (r.key ? '' : ' disabled') + '>Generate licence number</button></div>' +
+    '<div id="licKout" style="margin-top:8px"></div>' +
+    (keys.length ? '<table style="margin-top:10px"><tr><th>Licence number</th><th>PC name</th><th>Status</th><th>Made</th><th></th></tr>' + keys.map(function (x) {
+      return '<tr><td><span class="tok" style="font-size:13px;padding:2px 8px;white-space:nowrap">' + esc(x.key) + '</span> <button class="sm" data-act="liccopy" data-c="' + esc(x.key) + '">Copy</button></td><td>' + esc(x.pc) + '</td><td>' +
+        (x.used ? '<b style="color:#16a34a">Used</b> <span class="small mu">' + ago(x.used_at, r.t) + ' · ' + esc(x.req) + (x.used_pc ? ' · ' + esc(x.used_pc) : '') + '</span>' : '<b style="color:#d97706">Not used yet</b>') +
+        '</td><td>' + ago(x.at, r.t) + '</td><td><button class="bad sm" data-act="lickdel" data-id="' + x.id + '" data-u="' + (x.used ? 1 : 0) + '" data-q="' + esc(x.key) + '">Remove</button></td></tr>';
+    }).join('') + '</table>' : '') +
+    '<details style="margin-top:12px"><summary class="small mu" style="cursor:pointer">PC without internet — make a code from its request code</summary>' +
+    '<p class="mu small">The customer reads the request code from the "Activation required" window; you type it here and send the activation code back (WhatsApp / mail).</p>' +
     '<div class="row"><input id="licReq" placeholder="ABCD-EFGH-IJKL-MNOP" style="width:230px;text-transform:uppercase" maxlength="24"><input id="licPc" placeholder="Customer / PC name (for your list)" style="width:260px" maxlength="40">' +
-    '<button class="pri" data-act="licmake"' + (r.key ? '' : ' disabled') + '>Make activation code</button></div><div id="licOut" style="margin-top:8px"></div></div>';
+    '<button data-act="licmake"' + (r.key ? '' : ' disabled') + '>Make activation code</button></div><div id="licOut" style="margin-top:8px"></div></details></div>';
   h += '<div class="panel"><h3>📋 All PCs (' + rest.length + ')</h3>' + (rest.length ? '<table><tr><th>Request code</th><th>PC name</th><th>Status</th><th>By</th><th>When</th><th>Last seen</th><th>Activation code</th><th></th></tr>' + rest.map(function (x) {
     return '<tr><td><span class="tok" style="font-size:13px;padding:2px 8px;letter-spacing:1px;white-space:nowrap">' + esc(x.req) + '</span></td><td>' + esc(x.pc || '-') + '</td><td>' + (x.status === 'approved' ? '<b style="color:#16a34a">Activated</b>' : '<b style="color:#dc2626">Rejected</b>') + '</td><td class="small">' + esc(x.by) +
       '</td><td>' + ago(x.dec_at, r.t) + '</td><td>' + ago(x.seen, r.t) + '</td><td>' + (x.code ? licCode(x) : '-') + '</td><td>' + (x.status === 'rejected' ? '<button class="ok sm" data-act="licok" data-id="' + x.id + '"' + (r.key ? '' : ' disabled') + '>Approve</button> ' : '') +
@@ -264,8 +275,19 @@ ACT.licmake = function () {
   api('/api/admin/lic_make', { req: $('licReq').value, pc: $('licPc').value }).then(function (r) {
     if (!ok(r, 'Activation code made')) return;
     var out = '<div class="small mu">Activation code for <b>' + esc(r.lic.req) + '</b>:</div>' + licCode(r.lic);
-    LICSIG = ''; if (document.activeElement) document.activeElement.blur(); api('/api/admin/lic').then(function (l) { if (l.ok && $('licBody')) { paintLic(l); if ($('licOut')) $('licOut').innerHTML = out; } });
+    LICSIG = ''; if (document.activeElement) document.activeElement.blur(); api('/api/admin/lic').then(function (l) { if (l.ok && $('licBody')) { paintLic(l); if ($('licOut')) { $('licOut').innerHTML = out; $('licOut').parentNode.open = true; } } });
   });
+};
+ACT.lickey = function () {
+  api('/api/admin/lic_key_new', { pc: $('licKpc').value }).then(function (r) {
+    if (!ok(r, 'Licence number made')) return;
+    var out = '<div class="small mu">Licence number for <b>' + esc(r.key.pc) + '</b> — give this to the customer:</div><span class="tok">' + esc(r.key.key) + '</span> <button data-act="liccopy" data-c="' + esc(r.key.key) + '">Copy</button>';
+    LICSIG = ''; if (document.activeElement) document.activeElement.blur(); api('/api/admin/lic').then(function (l) { if (l.ok && $('licBody')) { paintLic(l); if ($('licKout')) $('licKout').innerHTML = out; } });
+  });
+};
+ACT.lickdel = function (el) {
+  if (!confirm(el.dataset.u === '1' ? 'Remove ' + el.dataset.q + ' from the list? The PC that used it keeps working.' : 'Remove ' + el.dataset.q + '? It was never used and will stop working.')) return;
+  api('/api/admin/lic_key_del', { id: +el.dataset.id }).then(function (r) { if (ok(r, 'Removed')) { LICSIG = ''; loadLic(); } });
 };
 ACT.liccopy = function (el) {
   var c = el.dataset.c;
