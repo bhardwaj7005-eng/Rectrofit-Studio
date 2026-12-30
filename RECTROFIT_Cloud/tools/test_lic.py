@@ -95,12 +95,22 @@ else:
         st, r2n = a.req("/api/admin/lic_key_new", {"pc": "Shop Floor PC"}); chk(r2n["key"]["key"] != num, "every licence number is different")
         N1, N2 = "MMMM-NNNN-PPPP-QQQQ", "RRRR-SSSS-TTTT-UUUU"
         st, r = pc.req("/api/lic/redeem", {"key": "HT-AAAAA-AAAAA-AAAAA", "req": N1}, xrf=False); chk(st == 404, "a made-up licence number is refused", r)
-        st, r = pc.req("/api/lic/redeem", {"key": num.lower().replace("-", " "), "req": N1, "pc": "WIN-ABC"}, xrf=False); cn = r.get("code", "")
-        chk(st == 200 and rflic.code_ok(cn, N1), "licence number gives that PC its activation code", r)
-        st, r = pc.req("/api/lic/redeem", {"key": num, "req": N1}, xrf=False); chk(r.get("code") == cn, "the same PC may ask again (same code)", r)
+        st, r = pc.req("/api/lic/redeem", {"key": num.lower().replace("-", " "), "req": N1, "pc": "WIN-ABC"}, xrf=False)
+        chk(st == 200 and r == {"ok": True, "status": "pending"}, "0.9.9.7: typing the licence number does NOT activate - it waits for approval", r)
+        st, r = pc.req("/api/lic/redeem", {"key": num, "req": N1}, xrf=False); chk(r == {"ok": True, "status": "pending"}, "asking again: still waiting, no code", r)
         st, r = pc.req("/api/lic/redeem", {"key": num, "req": N2}, xrf=False); chk(st == 409 and "another PC" in r.get("err", "") and "code" not in r, "a second PC cannot use the same number", r)
         st, l = a.req("/api/admin/lic"); kk = [x for x in l["keys"] if x["key"] == num][0]; rr = [x for x in l["list"] if x["req"] == N1]
-        chk(kk["used"] and kk["req"] == N1 and kk["used_pc"] == "WIN-ABC" and len(rr) == 1 and rr[0]["status"] == "approved" and rr[0]["pc"] == "Shop Floor PC", "portal shows the number as used and lists the PC", [kk, rr])
+        chk(kk["used"] and kk["st"] == "pending" and kk["req"] == N1 and kk["used_pc"] == "WIN-ABC" and len(rr) == 1 and rr[0]["status"] == "pending" and rr[0]["pc"] == "Shop Floor PC" and rr[0]["code"] == "",
+            "portal shows the request under Waiting for approval with the PC name", [kk, rr])
+        st, b = a.req("/api/admin/boards"); chk(b.get("lic", 0) >= 1, "tab badge counts the waiting licence-number request", b.get("lic"))
+        st, r = a.req("/api/admin/lic_decide", {"id": rr[0]["id"], "ok": True}); cn = r.get("lic", {}).get("code", "")
+        chk(r.get("ok") and rflic.code_ok(cn, N1), "super admin approves", r)
+        st, r = pc.req("/api/lic/redeem", {"key": num, "req": N1}, xrf=False); chk(r.get("status") == "approved" and r.get("code") == cn, "after approval the PC gets its code", r)
+        st, l = a.req("/api/admin/lic"); chk([x for x in l["keys"] if x["key"] == num][0]["st"] == "approved", "number shows Activated")
+        st, r3 = a.req("/api/admin/lic_key_new", {"pc": "Reject Me"}); N3 = "VVVV-WWWW-XXXX-YYYY"
+        st, r = pc.req("/api/lic/redeem", {"key": r3["key"]["key"], "req": N3}, xrf=False); st, l = a.req("/api/admin/lic"); row3 = [x for x in l["list"] if x["req"] == N3][0]
+        st, r = a.req("/api/admin/lic_decide", {"id": row3["id"], "ok": False}); st, r = pc.req("/api/lic/redeem", {"key": r3["key"]["key"], "req": N3}, xrf=False)
+        chk(r == {"ok": True, "status": "rejected"}, "rejected: the PC gets no code", r)
         st, r = a.req("/api/admin/lic_key_del", {"id": r2n["key"]["id"]}); st, r = pc.req("/api/lic/redeem", {"key": r2n["key"]["key"], "req": N2}, xrf=False)
         chk(st == 404, "a removed unused number no longer works", r)
         st, lg = a.req("/api/admin/log"); chk(num not in json.dumps(lg) and num.replace("-", "") not in json.dumps(lg), "the licence number is never written to the log")
